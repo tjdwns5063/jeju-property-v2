@@ -1,0 +1,31 @@
+services:
+  v2-detail-worker:
+    # Separate service, same codebase/image as the manual collector.
+    build:
+      context: ./collectors
+      dockerfile: Dockerfile
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: jeju_property_v2
+      PGUSER: jeju_v2
+      PGPASSWORD: ${V2_DB_PASSWORD:?Set V2_DB_PASSWORD in .env}
+      V2_COLLECTOR_WRITE_ENABLED: "YES"
+      PYTHONUNBUFFERED: "1"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    command:
+      - python
+      - -u
+      - -m
+      - collectors.detail_worker
+      - --limit
+      - "100"
+      - --delay
+      - "3"
+      - --interval-seconds
+      - "3600"

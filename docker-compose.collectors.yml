@@ -1,0 +1,17 @@
+services:
+  v2-collector:
+    profiles: ["manual-collector"]
+    build:
+      context: ./collectors
+      dockerfile: Dockerfile
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: jeju_property_v2
+      PGUSER: jeju_v2
+      PGPASSWORD: ${V2_DB_PASSWORD:?Set V2_DB_PASSWORD in .env}
+      V2_COLLECTOR_WRITE_ENABLED: ${V2_COLLECTOR_WRITE_ENABLED:-NO}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"

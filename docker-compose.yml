@@ -1,0 +1,40 @@
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: jeju_property_v2
+      POSTGRES_USER: jeju_v2
+      POSTGRES_PASSWORD: ${V2_DB_PASSWORD:?Create .env and set V2_DB_PASSWORD}
+      TZ: Asia/Seoul
+      PGTZ: UTC
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - jeju_v2_pgdata:/var/lib/postgresql/data
+      - ./db/migrations/0001_core.sql:/docker-entrypoint-initdb.d/0001_core.sql:ro
+      - ./db/migrations/0002_import_support.sql:/docker-entrypoint-initdb.d/0002_import_support.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jeju_v2 -d jeju_property_v2"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  api:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: jeju_property_v2
+      PGUSER: jeju_v2
+      PGPASSWORD: ${V2_DB_PASSWORD:?Create .env and set V2_DB_PASSWORD}
+      PGOPTIONS: "-c timezone=UTC"
+    ports:
+      - "127.0.0.1:8001:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  jeju_v2_pgdata:

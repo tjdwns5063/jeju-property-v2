@@ -1,0 +1,60 @@
+# Credentials / local settings
+.env
+.env.*
+!.env.example
+!.env.sample
+*.pem
+*.key
+secrets/
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Frontend / IDE / OS
+node_modules/
+dist/
+build/
+.next/
+.vite/
+.vscode/
+.idea/
+.DS_Store
+
+# Databases, original captures, exports, local artifacts
+*.dump
+*.backup
+*.bak
+*.pgdump
+*.sqlite
+*.sqlite3
+*.db
+*.sql.gz
+*.har
+*.log
+*.zip
+*.csv
+*.xlsx
+*.xls
+*.parquet
+*.jsonl
+*_raw.html
+*-raw.html
+/data/
+/backups/
+/dumps/
+/exports/
+/logs/
+/tmp/
+/artifacts/
+/db/data/
+/docs/private/
+
+# Only anonymized, deliberately reviewed test fixtures should be forced in.

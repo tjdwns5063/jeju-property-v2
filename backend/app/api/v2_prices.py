@@ -1,0 +1,219 @@
+"""Minimal V2 read model: KCR complex -> area -> asking + verified MOLIT gap.
+
+No automatic identity matching, future-date interpolation, or source-content dedup.
+All queries use the V2 read-only database connection.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+
+from fastapi import APIRouter, HTTPException, Query
+
+from ..db import connection
+from ..domain.price_response import POLICY_VERSION, compare_prices
+from ..domain.rules import AREA_TOLERANCE_M2, transaction_window_bounds
+
+router = APIRouter(prefix="/api/v2", tags=["v2-price-domain"])
+
+
+def _unavailable(exc: Exception) -> None:
+    raise HTTPException(status_code=503, detail="V2 price data unavailable") from exc
+
+
+@router.get("/complexes")
+def search_complexes(query: str = Query(default="", max_length=120),
+                     limit: int = Query(default=25, ge=1, le=100)) -> dict:
+    """A KCR-anchored directory; an unlinked complex is still visible."""
+    sql = """
+        SELECT c.primary_kcr_apt_idx AS kcr_apt_idx, c.name, c.address,
+          (SELECT count(*) FROM v2.complex_area_type a
+            WHERE a.provider='KCR' AND a.source_complex_id=c.primary_kcr_apt_idx
+              AND a.source_area_id IS NOT NULL AND a.exclusive_area_m2>0
+              AND a.verification_basis='KCR_AREA_TYPE') AS verified_area_type_count,
+          EXISTS(SELECT 1 FROM v2.complex_mapping m
+            WHERE m.complex_id=c.id AND m.provider='MOLIT'
+              AND m.identifier_type='APT_SEQ'
+              AND m.match_status='CONFIRMED' AND m.valid_to IS NULL) AS has_molit_mapping
+        FROM v2.complex c
+        WHERE c.primary_kcr_apt_idx IS NOT NULL
+          AND (%s='' OR coalesce(c.name,'') ILIKE '%%' || %s || '%%'
+                    OR coalesce(c.address,'') ILIKE '%%' || %s || '%%')
+        ORDER BY c.name NULLS LAST, c.primary_kcr_apt_idx
+        LIMIT %s
+    """
+    try:
+        with connection() as conn:
+            rows = conn.execute(sql, (query, query, query, limit)).fetchall()
+        return {"items": [dict(row) for row in rows], "returned": len(rows)}
+    except Exception as exc:
+        _unavailable(exc)
+
+
+def _complex(conn, apt_idx: str) -> dict:
+    row = conn.execute(
+        "SELECT id, primary_kcr_apt_idx, name, address FROM v2.complex "
+        "WHERE primary_kcr_apt_idx=%s", (apt_idx,)
+    ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Unknown KCR complex")
+    return dict(row)
+
+
+@router.get("/complexes/kcr/{apt_idx}/areas")
+def complex_areas(apt_idx: str) -> dict:
+    """Only KCR-verified EXCLUSIVE areas are eligible for comparisons."""
+    sql = """
+       SELECT source_area_id, area_name, exclusive_area_m2, supply_area_m2
+       FROM v2.complex_area_type
+       WHERE provider='KCR' AND source_complex_id=%s
+         AND source_area_id IS NOT NULL
+         AND verification_basis='KCR_AREA_TYPE' AND exclusive_area_m2>0
+       ORDER BY exclusive_area_m2, source_area_id
+    """
+    try:
+        with connection() as conn:
+            item = _complex(conn, apt_idx)
+            rows = conn.execute(sql, (apt_idx,)).fetchall()
+        return {
+            "complex": {"kcr_apt_idx": apt_idx, "name": item["name"], "address": item["address"]},
+            "items": [{
+                "source_area_id": row["source_area_id"],
+                "name": row["area_name"],
+                "exclusive_area_m2": str(row["exclusive_area_m2"]),
+                "supply_area_m2": str(row["supply_area_m2"]) if row["supply_area_m2"] is not None else None,
+            } for row in rows],
+            "area_rule": f"VERIFIED_EXCLUSIVE_AREA;TOLERANCE_{AREA_TOLERANCE_M2}_M2",
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        _unavailable(exc)
+
+
+@router.get("/complexes/kcr/{apt_idx}/comparison")
+def complex_comparison(
+    apt_idx: str,
+    area_m2: Decimal = Query(gt=0),
+    window_days: int = Query(default=90),
+    as_of: date | None = None,
+) -> dict:
+    """No automatic match. Gap only for CURRENT CONFIRMED MOLIT source keys.
+
+    Reference defaults to the most recent *complete LIST day*, not the server
+    clock, so a historical snapshot is never presented as a new observation.
+    """
+    if window_days not in (90, 180, 365):
+        raise HTTPException(status_code=422, detail="window_days must be 90, 180, or 365")
+    try:
+        with connection() as conn:
+            item = _complex(conn, apt_idx)
+            ref_day = as_of
+            if ref_day is None:
+                latest = conn.execute("SELECT max(day) AS day FROM v2.daily_complete_list_run").fetchone()
+                ref_day = latest["day"]
+            run = None
+            if ref_day is not None:
+                run = conn.execute(
+                    "SELECT run_id, finished_at FROM v2.daily_complete_list_run WHERE day=%s",
+                    (ref_day,),
+                ).fetchone()
+            asking = []
+            if run is not None:
+                rows = conn.execute("""
+                    SELECT o.price_amount_krw
+                    FROM v2.listing_observation o
+                    WHERE o.run_id=%s AND o.source_complex_id=%s
+                      AND o.trade_type='매매' AND o.price_provenance='SOURCE_PARSED'
+                      AND o.area_status='VERIFIED' AND o.price_amount_krw>0
+                      AND o.exclusive_area_m2 IS NOT NULL
+                      AND abs(o.exclusive_area_m2-%s)<=%s
+                """, (run["run_id"], apt_idx, area_m2, AREA_TOLERANCE_M2)).fetchall()
+                asking = [int(row["price_amount_krw"]) for row in rows]
+
+            mappings = conn.execute("""
+                SELECT scope_key AS region_code, identifier_value AS apt_seq
+                FROM v2.complex_mapping
+                WHERE complex_id=%s AND provider='MOLIT' AND identifier_type='APT_SEQ'
+                  AND match_status='CONFIRMED' AND valid_to IS NULL
+                ORDER BY scope_key, identifier_value
+            """, (item["id"],)).fetchall()
+            transactions = []
+            if run is not None and mappings:
+                start_day, _ = transaction_window_bounds(ref_day, window_days)
+                rows = conn.execute("""
+                    SELECT t.deal_amount_krw
+                    FROM v2.transaction_eligible_sale t
+                    JOIN v2.complex_mapping m
+                      ON m.provider='MOLIT' AND m.identifier_type='APT_SEQ'
+                     AND m.match_status='CONFIRMED' AND m.valid_to IS NULL
+                     AND m.identifier_value=t.apt_seq AND m.scope_key=t.region_code
+                    WHERE m.complex_id=%s
+                      AND t.contract_date BETWEEN %s AND %s
+                      AND abs(t.exclu_use_ar-%s)<=%s
+                """, (item["id"], start_day, ref_day, area_m2, AREA_TOLERANCE_M2)).fetchall()
+                transactions = [int(row["deal_amount_krw"]) for row in rows]
+
+        result = compare_prices(
+            has_complete_run=run is not None,
+            asking=asking,
+            confirmed_mapping_count=len(mappings),
+            transactions=transactions,
+        )
+        start_day = (transaction_window_bounds(ref_day, window_days)[0]
+                     if ref_day is not None else None)
+        return {
+            "complex": {"kcr_apt_idx": apt_idx, "name": item["name"], "address": item["address"]},
+            "reference_date": ref_day.isoformat() if ref_day is not None else None,
+            "area_m2": str(area_m2),
+            "area_tolerance_m2": str(AREA_TOLERANCE_M2),
+            "transaction_window_days": window_days,
+            "transaction_start_date": start_day.isoformat() if start_day is not None else None,
+            "asking_run_id": run["run_id"] if run else None,
+            "mapping": {
+                "status": "CONFIRMED" if mappings else "UNMAPPED",
+                "confirmed_source_keys": [dict(row) for row in mappings],
+            },
+            **result,
+            "note": "가격은 수집 시점의 호가와 과거 실거래의 중앙값입니다. 거래 체결일과 호가 관측일이 다르며, 미관측 날짜를 보간하지 않습니다.",
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        _unavailable(exc)
+
+
+@router.get("/data-quality")
+def data_quality() -> dict:
+    """Evidence for deciding what can be shown, rather than a fake completeness %."""
+    sql = """
+      SELECT
+        (SELECT count(*) FROM v2.complex) AS complexes,
+        (SELECT count(*) FROM v2.complex_area_type
+           WHERE verification_basis='KCR_AREA_TYPE' AND exclusive_area_m2>0) AS verified_source_area_types,
+        (SELECT count(*) FROM v2.daily_complete_list_run) AS observed_days,
+        (SELECT count(*) FROM v2.listing_observation o
+           JOIN v2.daily_complete_list_run r ON r.run_id=o.run_id
+           WHERE o.trade_type='매매' AND o.price_provenance='SOURCE_PARSED'
+             AND o.area_status='VERIFIED' AND o.price_amount_krw>0
+             AND o.exclusive_area_m2>0 AND o.source_complex_id IS NOT NULL
+        ) AS verified_daily_sale_memberships,
+        (SELECT count(*) FROM v2.listing_observation
+           WHERE source_complex_id IS NULL) AS observations_without_source_complex,
+        (SELECT count(*) FROM v2.complex_mapping
+           WHERE provider='MOLIT' AND identifier_type='APT_SEQ'
+             AND match_status='CONFIRMED' AND valid_to IS NULL) AS confirmed_molit_source_keys,
+        (SELECT count(*) FROM v2.transaction_eligible_sale) AS uncancelled_current_transactions,
+        (SELECT max(day) FROM v2.daily_complete_list_run) AS latest_complete_list_day
+    """
+    try:
+        with connection() as conn:
+            result = dict(conn.execute(sql).fetchone())
+        if result["latest_complete_list_day"] is not None:
+            result["latest_complete_list_day"] = result["latest_complete_list_day"].isoformat()
+        result["molit_mapping_policy"] = "MANUAL_VERIFIED_ONLY"
+        result["policy_version"] = POLICY_VERSION
+        return result
+    except Exception as exc:
+        _unavailable(exc)
