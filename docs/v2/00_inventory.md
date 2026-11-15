@@ -106,3 +106,47 @@ docker compose exec -T db pg_restore -U jeju_v2 -d jeju_v2_restore_test --no-own
 단계 1 착수 전 실제 범위를 재확인해야 한다: `backend/app/main.py`, `backend/app/api/v2_prices.py`, `backend/app/domain/rules.py`, 관련 `backend/tests/test_comparison_api_contract.py` 및 규칙 테스트. 중복 충돌과 과거 증거 검증에 기존 정보가 부족하면 `collectors/run_audit.py`, `collectors/v2_store.py`와 마이그레이션 필요 여부를 별도 판단한다. 새 파일이나 DB 변경을 확정하지 않는다.
 
 위험: V1 실제 DB 연결 및 모든 스케줄 분리 미확인; V2 목록·단지·실거래 자동 실행 미확인; 초기 마이그레이션 누락; 백업 복원 미시험; 테스트 환경 및 기존 실패는 별도 기준 문서 참조. 현재 수집기가 계속 쓰므로 전후 수치의 시간 차이를 인위적 데이터 변화로 해석하면 안 된다.
+
+## 2026-11-16 00:52 KST — 단계 0 보완 조사 및 기존 미확인 사항 갱신
+
+이 절은 위 초기 조사 시점의 미확인 상태를 보완한다. 아래 연결 대상은 확인 시점의 설정이며, 외부 실행권이나 미래의 설정 변경까지 보증하지 않는다.
+
+### 백엔드 격리 테스트
+
+운영 컨테이너에 설치하거나 변경하지 않고 기존 API 이미지를 기반으로 일회성 별도 컨테이너를 띄워 Python 3.12.16 가상환경을 `/tmp/v2-test`에 만들었다. 백엔드 소스는 읽기 전용 마운트, 테스트 캐시와 bytecode 쓰기 비활성. `backend/pyproject.toml`의 범위 그대로 FastAPI `>=0.110,<1`, uvicorn `>=0.27,<1`, psycopg[binary] `>=3.1,<4`, pytest `>=8,<10`, httpx `>=0.27,<1`을 설치했다. 결과 FastAPI 0.163.1, uvicorn 0.54.0, psycopg 3.3.9, pytest 9.2.0, httpx 0.28.1; **26 passed, 수집 오류 0**, Starlette TestClient의 httpx 사용 중단 예정 경고 1개. 기존 Python 3.9 가상환경 오류는 의존성/버전 환경 문제로 구분된다. 일회성 컨테이너는 `--rm`으로 종료됐다.
+
+### 초기 마이그레이션과 재구성 범위
+
+- `git log --all -- db/migrations/0001_core.sql db/migrations/0002_import_support.sql`, `git rev-list --all --objects` 검색 결과 두 경로의 이력·객체 없음. `git check-ignore`에서도 해당 경로는 무시 규칙에 해당하지 않았다. 따라서 **현재 접근 가능한 Git 이력에 수록되지 않았음**은 확인되나, 과거 작업 디렉터리에서 실제 손실됐는지와 다른 백업에 원본이 존재하는지는 단정할 수 없다.
+- `/Users/seongjki/Documents`, `/Users/seongjki/Downloads`, 실행 중인 V1 크롤러 `/app`, V2 API `/srv`에서 같은 이름의 파일을 찾지 못했다. V2 DB 컨테이너의 `/docker-entrypoint-initdb.d/0001_core.sql`, `0002_import_support.sql`은 읽기 전용 bind mount이나 실제로 **빈 디렉터리**다 (`ls -la`, `docker inspect`). 현재 운영 DB가 어떻게 최초 생성되었는지는 미확인이다.
+- 루트 백업 세 개의 `pg_restore -l` 검사: `jeju_v2_pre_phase2.dump`, `v2_before_collectors.dump`는 V2 테이블 16개·뷰 3개, `v2_before_0005.dump`는 테이블 17개·뷰 3개. 후자의 테이블 이름 17개와 운영 DB의 `pg_tables` 이름 17개는 동일하다.
+- `pg_restore --schema-only --no-owner --no-privileges -f -`로 `v2_before_0005.dump`의 DDL을 추출하고, `pg_dump --schema=v2 --schema-only --no-owner --no-privileges`의 현재 DDL과 비교했다. dump 생성 버전·일시 주석과 무작위 `\\restrict` 토큰을 제외한 차이는 `crawl_run_check1` 하나가 `crawl_run_complete_scope_v2_chk`로 바뀌며 `source_row_count = imported_row_count`가 `>=`로 변경된 것뿐이다. 이는 저장소 `db/migrations/0005_allow_consistent_duplicate_list_cards.sql:8-36`의 변경과 일치한다. 이는 초기 0001/0002 원본을 찾았다는 뜻이 아니며, 스키마 텍스트 비교이지 백업 복원 성공이나 데이터 일치를 입증하지 않는다. 최초 `pg_restore` 시 `-f` 누락 실패 후 `-f -`로 재실행했다.
+- **재구성안(이번에는 실행하지 않음):** 운영 스키마의 schema-only dump 또는 검증된 `v2_before_0005.dump` 스키마와 0005를 근거로, 잃어버린 원본을 위장하지 않는 새 이름의 기준선 DDL을 별도로 만든다. 테이블·컬럼·기본값·제약·FK·인덱스·시퀀스/identity·뷰·함수·소유권/권한 및 확장 의존성, 0004/0005 포함 여부를 명시한다. 현재 상태 기준선이면 0004/0005를 다시 적용하지 않도록 새 DB 초기화 순서를 따로 정한다. 임시 독립 DB에서 신규 기준선만 적용하고 `pg_dump --schema-only`와 카탈로그(제약 정의·인덱스·뷰·함수 포함)를 운영 DB와 대조하며 차이가 0이거나 모두 근거 있게 설명될 때만 통과시킨다. 백업 전체를 별도 임시 DB에 실제 `pg_restore --exit-on-error`하고 관측·거래월·취소 건수를 원본과 대조하는 시험도 별도로 필요하다. 재구성안 확정은 복원 시험 성공을 의미하지 않는다. 임시 DB 생성·삭제도 이번에는 하지 않았다.
+
+### V1/V2 쓰기 경계와 실행권
+
+- 실행 중인 V1 크롤러의 `/app/db_connection.py`는 `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB` 환경값을 우선 사용하고 없으면 `db`, `5432`, `real_estate`를 사용한다. 패스워드·계정은 기록하지 않는다. `PGOPTIONS='-c default_transaction_read_only=on'`을 별도 조회 프로세스에만 지정하여 실제 연결한 결과 DB `real_estate`, 서버 `172.20.0.2:5432`, `transaction_read_only=on`이었다. `docker inspect`에서 그 주소는 `prop_stat_network`의 `jeju_real_estate_db`다.
+- V2 상세 작업자에서 별도 읽기 전용 psycopg 연결 결과 DB `jeju_property_v2`, 서버 `172.22.0.2:5432`, read-only `on`; 해당 주소는 `jeju-property-v2_default`의 `jeju-property-v2-db-1`. 설정상 두 컨테이너 모두 호스트 이름은 `db`지만 서로 다른 Docker 네트워크에서 해석된다. 실제 V2 상세 worker의 `PGDATABASE`, `V2_COLLECTOR_WRITE_ENABLED`는 각각 `jeju_property_v2`, `YES`다.
+- `collectors/v2_store.py:19-41`은 실제 연결 후 `current_database()`가 `jeju_property_v2`가 아니면 연결을 닫고 오류를 낸다. `collectors/kcr_crawling.py:107-112`, `kcr_complex_crawling.py:35-38`, `kcr_detail_crawling.py:89-102`, `detail_worker.py:32-35`는 쓰기 허가 `YES` 검사와 그 연결을 사용한다. 이는 **DB 이름 검증**이지 서버 정체성 자체의 암호학적 검증은 아니다. 확인한 현재 네트워크와 설정에서는 V1 DB와 분리되어 있다.
+- V1 Compose 경로는 `/Users/seongjki/Documents/jeju_prop_stat/docker-compose.yaml`, V2는 세 Compose 파일이다. Compose interpolation은 셸 환경이 우선하고 지정된 `--env-file` 또는 프로젝트 `.env`가 그 다음이며, 컨테이너에 적용되는 값은 서비스 `environment`가 `env_file`보다 우선한다. 실제 실행 컨테이너 환경은 생성 당시 값이므로 현재 파일만으로 소급 판단하지 않았다. V1에는 `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASS` 관련 이름이 사용되고 V2는 `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, `V2_COLLECTOR_WRITE_ENABLED`를 사용한다. 비밀 변수값은 출력·기록하지 않았다. `docker compose ... --profile manual-collector config --format json`에서 수동 collector는 DB `jeju_property_v2`, 쓰기 `NO`, 상세 작업자는 같은 DB, `YES`로 확인했다. 이는 현재 Compose 해석값이며 수동 collector 실행 이력을 증명하지 않는다.
+- 호스트 사용자 `crontab -l`: 등록 없음; `launchctl list`와 표준 LaunchAgents/LaunchDaemons 파일명에서 jeju/kcr/property 일치 항목 없음. 이 검사는 다른 계정, 다른 머신, 외부 서비스, 무관한 이름의 작업을 배제하지 못한다. V2 목록·단지·실거래의 외부 자동 스케줄은 여전히 미확인이고, 기존 작업을 변경하지 않았다.
+
+### Git 보안 조사
+
+`git ls-files` 및 추적 파일 내용을 비출력 패턴 검사했다. 현재 추적 중인 `.env` 원본, 덤프, 로그, 개인 키 확장자 파일은 없으며 `.env.example`은 추적된다. 두 HTML (`backend/app/static/kcr-html-audit.html`, `unlinked.html`)은 원천 수집 HTML이 아닌 UI 소스다. 추적 JSON 세 개는 최초 커밋 `a7c0af8`부터 존재한다.
+
+- `kcr-detail-diagnostics.json`: 매물 ID·제목·원천 URL·수집 상태 및 HTML 해시 등의 진단 표본이 포함된다. 원본 HTML 태그, 전화번호와 자격증명 키 패턴은 발견되지 않았지만 개별 매물 정보가 있어 정책상 수집 자료 노출 위험이 있다.
+- `script_2.json`: 매물 ID·단지 ID·HTTP 상태 등 수집 결과 포함. `script_1.json`은 JSON 확장자이나 단일 JSON으로 파싱되지 않는 텍스트다. 세 파일에서 기본 전화번호/자격증명 패턴은 발견되지 않았으나 포괄적 비밀·개인정보 부재 증명이 아니다.
+- 추적 파일 전체의 제한된 개인키/일부 자격증명 패턴 검사에서도 후보 0건. 이미 Git 이력에 들어 있으므로 향후 추적 중지나 무시 규칙만으로 과거 이력·원격 노출이 없어지지 않는다. 원격으로 실제 노출됐는지는 확인하지 않았다. 별도 승인 후 파일 내용 상세 검토, 현재 추적 해제 및 필요 시 원격 접근·이력 정리 방안을 결정한다. 이번에는 파일 제거·기록 삭제·push를 하지 않았다.
+
+- **인증정보 노출 확인:** 값 자체를 출력하지 않고 `.env.example`과 로컬 `.env`, 실행 중인 `jeju-property-v2-db-1`의 `POSTGRES_PASSWORD`를 메모리에서 비교한 결과 세 값이 일치했다. 따라서 추적 중인 예시 파일에 현재 컨테이너 설정과 같은 V2 DB 비밀번호가 포함되어 있다. DB의 실제 인증 검증이나 원격 접근 이력은 조사하지 않았으나, 노출된 인증정보로 취급해야 한다. 별도 승인 후 V2 전용 비밀번호 교체와 의존 서비스 갱신, 예시를 비밀값 없는 자리표시자로 변경하고, 노출 범위·Git 이력 및 원격 대응을 검토해야 한다. 이번 지시의 DB/운영 변경 금지와 커밋 금지에 따라 어느 조치도 실행하지 않았다.
+
+### 2026-11-16 00:55 KST — V2 비밀번호 교체
+
+CTO가 `.env`를 수정하고 처리를 지시한 뒤, V2 서비스에 한정하여 반영했다. 기존 상세 회차 종료를 확인하고 `docker compose exec -T db pg_dump -U jeju_v2 -d jeju_property_v2 -Fc > v2_before_password_rotation.dump`로 V2 백업을 생성했다. `pg_restore -l`은 아카이브 목차 134줄을 읽었다. 파일은 Git 미추적이며 **복원 시험은 하지 않았다**.
+
+운영 DB에서 `jeju_v2` 역할의 비밀번호만 새 값으로 교체하고 V2 `db`, `api`, `v2-detail-worker` 컨테이너를 새 Compose 환경으로 재생성했다. 비밀번호는 표준입력으로만 전달하고 출력하지 않았다. 새 인증 성공·이전 인증의 PostgreSQL 비밀번호 인증 거부를 확인했다. `/ready`, `/api/v2/coverage` 정상, 상세 작업자 재시작 후 새 회차 진행을 확인했다. 재시작으로 상세 작업자 회차가 평소 대기 만료 전에 시작되었으므로 이후 payload 수 증가가 가능하다. V1 컨테이너는 변경하지 않았다.
+
+읽기 전용 SQL 전/후 (`listing`, `listing_observation`, `source_payload`, `transaction_row`, `transaction_current`, 최신 완료일): 전 `19661, 92038, 59398, 64061, 63069, 2026-11-15`, 후 `19661, 92038, 59404, 64061, 63069, 2026-11-15`. payload 6건 증가는 재시작된 상세 수집의 진행과 시간상 부합하나 각 행의 원문 대조는 하지 않아 단정하지 않는다. 원본 삭제·소급 변경은 수행하지 않았다.
+
+추적 `.env.example`은 실제 비밀번호 대신 자리표시자로 수정했다. **기존 비밀번호는 현재 Git 이력에 남아 있으며**, 원격 노출 여부는 미확인이다. 구 비밀번호가 DB에서 거부되는 것은 확인했으나 다른 시스템에서 재사용됐는지는 모른다. 이력 정리·원격 조치 및 진단 JSON 처리는 승인 없이 수행하지 않았다. 되돌리기 시 백업 복원은 비밀번호 역할 변경을 자동으로 되돌리지 않는다(`pg_dump`는 클러스터 역할 전역 정의를 포함하지 않음). 장애 시 별도 V2 전용 비밀번호로 역할과 세 서비스 설정을 일치시켜 재시작하며 노출된 구 비밀번호 재사용은 피한다.

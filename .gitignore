@@ -58,3 +58,8 @@ build/
 /docs/private/
 
 # Only anonymized, deliberately reviewed test fixtures should be forced in.
+
+# Local collector diagnostics; preserve local files without tracking.
+/kcr-detail-diagnostics.json
+/script_1.json
+/script_2.json
