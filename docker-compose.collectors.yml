@@ -11,7 +11,13 @@ services:
       PGUSER: jeju_v2
       PGPASSWORD: ${V2_DB_PASSWORD:?Set V2_DB_PASSWORD in .env}
       V2_COLLECTOR_WRITE_ENABLED: ${V2_COLLECTOR_WRITE_ENABLED:-NO}
+      V2_LIST_LOCK_FILE: /run/v2-list-lock/collection.lock
+    volumes:
+      - v2_list_lock:/run/v2-list-lock
     depends_on:
       db:
         condition: service_healthy
     restart: "no"
+
+volumes:
+  v2_list_lock:

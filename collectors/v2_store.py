@@ -218,3 +218,62 @@ def touch_detail_state(conn, listing_id, *, status, http_status=None,
         (listing_id,status,success,retry_after,http_status,(error or '')[:300] or None,
          source_payload_id,parsed_complex_id,PARSER_VERSION,success),
     )
+
+
+class ListCollectionBusy(RuntimeError):
+    """Another local or database-coordinated LIST collector owns the lock."""
+
+
+class ListCollectionLockLost(RuntimeError):
+    """The database session holding the LIST lock can no longer be verified."""
+
+
+class ListCollectionGuard:
+    """Hold a shared local file lock and PostgreSQL session lock for a LIST run.
+
+    The file lock must reside on the shared Docker volume on the *same host*.
+    It remains held while a request is in flight even if the DB session drops.
+    """
+    LOCK_KEYS = (172903, 291107)
+
+    def __init__(self, path):
+        self.path = path
+        self.file = None
+        self.conn = None
+
+    def __enter__(self):
+        import fcntl
+        if not self.path or not os.path.isabs(self.path):
+            raise RuntimeError('공유 목록 잠금 파일의 절대 경로가 필요합니다')
+        self.file = open(self.path, 'a+')
+        try:
+            try:
+                fcntl.flock(self.file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise ListCollectionBusy('동일 호스트의 목록 수집 잠금이 사용 중입니다') from exc
+            self.conn = db_connect()
+            acquired = self.conn.execute('SELECT pg_try_advisory_lock(%s,%s) AS acquired', self.LOCK_KEYS).fetchone()['acquired']
+            self.conn.commit()
+            if not acquired:
+                raise ListCollectionBusy('DB 목록 수집 잠금이 사용 중입니다')
+            return self
+        except BaseException:
+            self.__exit__(None, None, None)
+            raise
+
+    def check(self):
+        try:
+            self.conn.execute('SELECT 1').fetchone()
+            self.conn.commit()
+        except Exception as exc:
+            raise ListCollectionLockLost('DB 잠금 연결 유실: 목록 수집 중단') from exc
+
+    def __exit__(self, *args):
+        try:
+            if self.conn is not None:
+                self.conn.close()  # session-level lock is automatically released
+        finally:
+            self.conn = None
+            if self.file is not None:
+                self.file.close()
+                self.file = None

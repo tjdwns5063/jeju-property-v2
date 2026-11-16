@@ -17,7 +17,8 @@ from bs4 import BeautifulSoup
 
 from .kcr_parsers import parse_listing_card
 from .v2_store import (create_list_run, db_connect, finish_list_run,
-                       insert_list_item, require_write_permission)
+                       insert_list_item, require_write_permission, ListCollectionGuard,
+                       ListCollectionBusy, ListCollectionLockLost)
 
 AREAID2_CODES = (
     '000','001','003','004','005','008','009','012','013','014','016',
@@ -34,7 +35,7 @@ def log(message):
     print(f'[{stamp}] [KCR 목록] {message}', flush=True)
 
 
-def fetch_listings(*, session=None, areas=AREAID2_CODES, max_pages=None, delay=2.0):
+def fetch_listings(*, session=None, areas=AREAID2_CODES, max_pages=None, delay=2.0, guard=None):
     """HTTP+parser only; never touches a database. Bounded retry per page."""
     session = session or requests.Session()
     items = []
@@ -56,7 +57,11 @@ def fetch_listings(*, session=None, areas=AREAID2_CODES, max_pages=None, delay=2
             response = None
             for attempt in range(2):
                 try:
+                    if guard is not None:
+                        guard.check()
                     response = session.get(URL,params=params,headers=HEADERS,timeout=15)
+                    if guard is not None:
+                        guard.check()
                     response.raise_for_status()
                     break
                 except requests.RequestException as exc:
@@ -103,15 +108,16 @@ def fetch_listings(*, session=None, areas=AREAID2_CODES, max_pages=None, delay=2
     return items, errors, started, datetime.now(timezone.utc)
 
 
-def persist_list(items, context, started, finished, areas, *, run_key=None):
+def persist_list(items, context, started, finished, areas, *, run_key=None, run_id=None, guard=None):
     require_write_permission()
     key = run_key or f'kcr-v2-list-{started.strftime("%Y%m%dT%H%M%S")}-{uuid.uuid4().hex[:12]}'
     # A RUNNING row is retained if the transaction below fails. Never report
     # an interrupted data write as a completed crawl.
     log(f'DB 저장 시작: 수집 항목 {len(items)}건 (커밋 전까지 확정 아님)')
     with db_connect() as conn:
-        run_id = create_list_run(conn, key, started, areas)
-        conn.commit()
+        if run_id is None:
+            run_id = create_list_run(conn, key, started, areas)
+            conn.commit()
         try:
             for count, item in enumerate(items, start=1):
                 insert_list_item(conn, run_id, item, finished)
@@ -121,6 +127,8 @@ def persist_list(items, context, started, finished, areas, *, run_key=None):
                 conn,run_id,started_at=started,finished_at=finished,
                 items=items,context=context,areas=areas,
             )
+            if guard is not None:
+                guard.check()
             conn.commit()
             log(f'DB 커밋 완료: run_id={run_id}, 상태={status}, 관측행={row_count}')
         except Exception as exc:
@@ -148,19 +156,59 @@ def main(argv=None):
         parser.error('--max-pages must be >= 1')
     if args.apply:
         require_write_permission()  # fail BEFORE making external requests
-    items, context, started, finished = fetch_listings(
-        areas=tuple(args.areas),max_pages=args.max_pages,delay=args.delay,
-    )
-    summary = {
-        'fetched_rows':len(items),'distinct_offers':len({x['source_offer_id'] for x in items}),
-        'missing_explicit_complex_ids':sum(not x['kcr_apt_idx'] for x in items),
-        'context':context,'mode':'APPLY' if args.apply else 'DRY_RUN',
-    }
-    if args.apply:
-        summary['write_result'] = persist_list(items,context,started,finished,tuple(args.areas),run_key=args.run_key)
+    def collect(guard=None):
+        import uuid
+        started_at = datetime.now(timezone.utc)
+        key = args.run_key or f'kcr-v2-list-{started_at.strftime("%Y%m%dT%H%M%S")}-{uuid.uuid4().hex[:12]}'
+        run_id = None
+        if args.apply:
+            guard.check()
+            run_id = create_list_run(guard.conn, key, started_at, tuple(args.areas))
+            guard.conn.commit()
+        try:
+            return collect_run(guard, run_id, key)
+        except Exception:
+            if run_id is not None:
+                try:
+                    with db_connect() as conn:
+                        conn.execute("UPDATE v2.crawl_run SET status='FAILED',error_count=error_count+1,finished_at=now(),notes=%s WHERE id=%s AND status='RUNNING'",
+                                     ('목록 실행 실패: 로그 확인', run_id))
+                        conn.commit()
+                except Exception:
+                    log('실패 상태 기록 불가: DB 연결 확인 필요')
+            raise
+
+    def collect_run(guard, run_id, key):
+        items, context, started, finished = fetch_listings(
+            areas=tuple(args.areas), max_pages=args.max_pages, delay=args.delay, guard=guard,
+        )
+        summary = {
+            'fetched_rows': len(items), 'distinct_offers': len({x['source_offer_id'] for x in items}),
+            'missing_explicit_complex_ids': sum(not x['kcr_apt_idx'] for x in items),
+            'context': context, 'mode': 'APPLY' if args.apply else 'DRY_RUN',
+        }
+        if args.apply:
+            guard.check()
+            summary['write_result'] = persist_list(items, context, started, finished,
+                                                   tuple(args.areas), run_key=key, run_id=run_id, guard=guard)
+        return summary
+    import os
+    try:
+        # Dry runs also contact the source and must not bypass the lock.
+        with ListCollectionGuard(os.environ.get('V2_LIST_LOCK_FILE')) as guard:
+            summary = collect(guard)
+    except ListCollectionBusy:
+        log('목록 잠금 획득 실패: 이미 실행 중인 작업이 있어 수집을 건너뜀')
+        raise
+    except ListCollectionLockLost:
+        log('목록 잠금 연결 유실: 수집 실패, 이후 원천 요청 및 저장 중단')
+        raise
     print(json.dumps(summary,ensure_ascii=False,indent=2,default=str))
     return summary
 
 
 if __name__=='__main__':
-    main()
+    import sys
+    result = main()
+    if result.get('write_result', {}).get('status', 'COMPLETED') != 'COMPLETED':
+        sys.exit(1)
