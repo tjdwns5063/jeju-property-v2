@@ -2,10 +2,19 @@
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
 from app.api import v2_prices
+
+
+@pytest.fixture(autouse=True)
+def asking_policy_fakes(monkeypatch):
+    monkeypatch.setattr(v2_prices, "select_area", lambda *args: "area-1")
+    monkeypatch.setattr(v2_prices, "classify_run", lambda conn, run, **kwargs: [
+        {"price_amount_krw": 300, "exclusion_reason": None, "source_complex_id": "100", "source_area_id": "area-1"}
+        for _ in range(3)])
 
 
 class FakeCursor:

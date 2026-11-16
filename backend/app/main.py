@@ -8,7 +8,8 @@ from decimal import Decimal
 from fastapi import FastAPI, HTTPException, Query
 
 from .db import connection
-from .domain.rules import AskingObservation, KST, is_verified_asking, median_krw
+from .domain.rules import KST, median_krw
+from .domain.asking import classify_run, select_area
 
 app = FastAPI(title="Jeju Property V2", version="0.1.0")
 
@@ -50,74 +51,31 @@ def coverage() -> dict:
 
 
 @app.get("/api/v2/complexes/kcr/{apt_idx}/asking-days")
-def asking_days(
-    apt_idx: str,
-    area_m2: Decimal = Query(gt=0),
-    days: int = Query(default=30, ge=1, le=366),
-) -> dict:
-    """검증된 LIST batch의 동일 전용면적 매물 관측 중앙값.
-
-    요청 기간의 모든 날짜를 반환한다. 정상 관측 없음과 유효 가격 표본 없음은
-    서로 다르게 표시하며, 가격 변화시각을 추정하지 않는다.
-    """
+def asking_days(apt_idx: str, area_m2: Decimal = Query(gt=0),
+                days: int = Query(default=30, ge=1, le=366),
+                source_area_id: str | None = None) -> dict:
     end_day = datetime.now(KST).date()
     start_day = end_day - timedelta(days=days - 1)
-    sql = """
-      WITH eligible AS (
-        SELECT id, (finished_at AT TIME ZONE 'Asia/Seoul')::date AS day,
-          row_number() OVER (
-            PARTITION BY (finished_at AT TIME ZONE 'Asia/Seoul')::date
-            ORDER BY finished_at DESC, id DESC
-          ) AS rn
-        FROM v2.crawl_run
-        WHERE provider='KCR' AND kind='LIST_COLLECTION'
-          AND status='COMPLETED' AND is_scope_complete
-          AND error_count=0 AND finished_at IS NOT NULL
-          AND (finished_at AT TIME ZONE 'Asia/Seoul')::date BETWEEN %s AND %s
-      )
-      SELECT r.day, x.source_offer_id, x.price_amount_krw, x.trade_type,
-        x.price_provenance, x.exclusive_area_m2, x.area_status
-      FROM eligible r
-      LEFT JOIN LATERAL (
-        SELECT l.source_offer_id, o.price_amount_krw, o.trade_type,
-          o.price_provenance, o.exclusive_area_m2, o.area_status
-        FROM v2.listing_observation o
-        JOIN v2.listing l ON l.id=o.listing_id
-        WHERE o.run_id=r.id AND l.provider='KCR' AND o.source_complex_id=%s
-      ) x ON TRUE
-      WHERE r.rn=1
-      ORDER BY r.day, x.source_offer_id
-    """
     try:
         with connection() as conn:
-            items = conn.execute(sql, (start_day, end_day, apt_idx)).fetchall()
+            area_id = select_area(conn, apt_idx, area_m2, source_area_id)
+            runs = conn.execute("SELECT day,run_id FROM v2.daily_complete_list_run WHERE day BETWEEN %s AND %s ORDER BY day", (start_day, end_day)).fetchall()
+            by_day = {}
+            for run in runs:
+                by_day[run['day']] = [r['price_amount_krw'] for r in classify_run(conn, run['run_id'], source_complex_id=apt_idx)
+                    if r['exclusion_reason'] is None and r['source_complex_id'] == apt_idx
+                    and area_id is not None and r['source_area_id'] == area_id]
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Asking observations unavailable") from exc
-    by_day: dict[date, list[int]] = {}
-    complete_days = {item["day"] for item in items}
-    for item in items:
-        if item["source_offer_id"] is None:
-            continue
-        obs = AskingObservation(
-            day=item["day"], source_offer_id=item["source_offer_id"],
-            amount_krw=item["price_amount_krw"], trade_type=item["trade_type"],
-            price_provenance=item["price_provenance"],
-            exclusive_area_m2=item["exclusive_area_m2"], area_status=item["area_status"],
-        )
-        if is_verified_asking(obs, target_area_m2=area_m2):
-            by_day.setdefault(obs.day, []).append(obs.amount_krw)
-    return {
-        "kcr_apt_idx": apt_idx,
-        "target_area_m2": str(area_m2),
-        "policy": "LATEST_COMPLETE_KCR_LIST_PER_KST_DAY;SOURCE_PARSED;VERIFIED_AREA",
-        "days": [
-            {"date": day.isoformat(), "observed": day in complete_days,
-             "sample_size": len(by_day.get(day, [])),
-             "median_krw": (str(median_krw(by_day[day])) if day in by_day else None)}
-            for day in (start_day + timedelta(days=i) for i in range(days))
-        ],
-        "note": "observed=false는 정상 전체 LIST 관측이 없는 날짜입니다. median_krw=null은 가격 미확인입니다. 보간하지 않습니다.",
-    }
+    return {"kcr_apt_idx": apt_idx, "target_area_m2": str(area_m2), "source_area_id": area_id,
+        "policy": "KCR_SOURCE_EVIDENCE_1B", "days": [
+          {"date": day.isoformat(), "observed": day in by_day,
+           "sample_size": len(by_day.get(day, [])),
+           "median_krw": str(median_krw(by_day[day])) if by_day.get(day) else None}
+          for day in (start_day + timedelta(days=i) for i in range(days))],
+        "note": "이관 payload 저장 시각은 개별 V1 상세 수집 시각을 증명하지 않습니다."}
 
 
 # Phase 2 read model. Routes are independent from the collector adapters.

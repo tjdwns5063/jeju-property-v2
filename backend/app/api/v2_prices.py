@@ -14,6 +14,8 @@ from fastapi import APIRouter, HTTPException, Query
 from ..db import connection
 from ..domain.price_response import POLICY_VERSION, compare_prices
 from ..domain.rules import AREA_TOLERANCE_M2, transaction_window_bounds
+from ..domain.asking import classify_run, select_area
+from collections import Counter
 
 router = APIRouter(prefix="/api/v2", tags=["v2-price-domain"])
 
@@ -98,6 +100,7 @@ def complex_comparison(
     area_m2: Decimal = Query(gt=0),
     window_days: int = Query(default=90),
     as_of: date | None = None,
+    source_area_id: str | None = None,
 ) -> dict:
     """No automatic match. Gap only for CURRENT CONFIRMED MOLIT source keys.
 
@@ -109,6 +112,7 @@ def complex_comparison(
     try:
         with connection() as conn:
             item = _complex(conn, apt_idx)
+            area_id = select_area(conn, apt_idx, area_m2, source_area_id)
             ref_day = as_of
             if ref_day is None:
                 latest = conn.execute("SELECT max(day) AS day FROM v2.daily_complete_list_run").fetchone()
@@ -121,16 +125,9 @@ def complex_comparison(
                 ).fetchone()
             asking = []
             if run is not None:
-                rows = conn.execute("""
-                    SELECT o.price_amount_krw
-                    FROM v2.listing_observation o
-                    WHERE o.run_id=%s AND o.source_complex_id=%s
-                      AND o.trade_type='매매' AND o.price_provenance='SOURCE_PARSED'
-                      AND o.area_status='VERIFIED' AND o.price_amount_krw>0
-                      AND o.exclusive_area_m2 IS NOT NULL
-                      AND abs(o.exclusive_area_m2-%s)<=%s
-                """, (run["run_id"], apt_idx, area_m2, AREA_TOLERANCE_M2)).fetchall()
-                asking = [int(row["price_amount_krw"]) for row in rows]
+                asking = [int(row['price_amount_krw']) for row in classify_run(conn, run['run_id'], source_complex_id=apt_idx)
+                          if row['exclusion_reason'] is None and row['source_complex_id'] == apt_idx
+                          and area_id is not None and row['source_area_id'] == area_id]
 
             mappings = conn.execute("""
                 SELECT scope_key AS region_code, identifier_value AS apt_seq
@@ -167,6 +164,9 @@ def complex_comparison(
             "complex": {"kcr_apt_idx": apt_idx, "name": item["name"], "address": item["address"]},
             "reference_date": ref_day.isoformat() if ref_day is not None else None,
             "area_m2": str(area_m2),
+            "source_area_id": area_id,
+            "asking_policy_version": "kcr-asking-1b-2026-11",
+            "asking_evidence_note": "이관 payload 저장 시각은 개별 V1 상세 수집 시각이나 전체 변경 이력을 증명하지 않습니다.",
             "area_tolerance_m2": str(AREA_TOLERANCE_M2),
             "transaction_window_days": window_days,
             "transaction_start_date": start_day.isoformat() if start_day is not None else None,
@@ -193,12 +193,7 @@ def data_quality() -> dict:
         (SELECT count(*) FROM v2.complex_area_type
            WHERE verification_basis='KCR_AREA_TYPE' AND exclusive_area_m2>0) AS verified_source_area_types,
         (SELECT count(*) FROM v2.daily_complete_list_run) AS observed_days,
-        (SELECT count(*) FROM v2.listing_observation o
-           JOIN v2.daily_complete_list_run r ON r.run_id=o.run_id
-           WHERE o.trade_type='매매' AND o.price_provenance='SOURCE_PARSED'
-             AND o.area_status='VERIFIED' AND o.price_amount_krw>0
-             AND o.exclusive_area_m2>0 AND o.source_complex_id IS NOT NULL
-        ) AS verified_daily_sale_memberships,
+        0 AS verified_daily_sale_memberships,
         (SELECT count(*) FROM v2.listing_observation
            WHERE source_complex_id IS NULL) AS observations_without_source_complex,
         (SELECT count(*) FROM v2.complex_mapping
@@ -210,10 +205,48 @@ def data_quality() -> dict:
     try:
         with connection() as conn:
             result = dict(conn.execute(sql).fetchone())
+            runs = conn.execute("SELECT day,run_id FROM v2.daily_complete_list_run ORDER BY day").fetchall()
+            classifications = [(run, classify_run(conn, run['run_id'])) for run in runs]
+            reasons = Counter(r['exclusion_reason'] or 'INCLUDED' for _, rows in classifications for r in rows)
+            result['verified_daily_sale_memberships'] = reasons.get('INCLUDED', 0)
+            result['asking_observation_count'] = sum(reasons.values())
+            result['asking_decisions'] = dict(reasons)
+            result['asking_days'] = [{'date': run['day'].isoformat(), 'run_id': run['run_id'],
+                'observation_count': len(rows), 'included': sum(r['exclusion_reason'] is None for r in rows)}
+                for run, rows in classifications]
+            result['asking_policy_version'] = 'kcr-asking-1b-2026-11'
+            result['asking_evidence_note'] = '이관 payload 저장 시각은 개별 V1 상세 수집 시각이나 전체 변경 이력을 증명하지 않습니다.'
         if result["latest_complete_list_day"] is not None:
             result["latest_complete_list_day"] = result["latest_complete_list_day"].isoformat()
         result["molit_mapping_policy"] = "MANUAL_VERIFIED_ONLY"
         result["policy_version"] = POLICY_VERSION
         return result
+    except Exception as exc:
+        _unavailable(exc)
+
+
+@router.get('/data-quality/runs/{run_id}/observations')
+def asking_observation_evidence(run_id: int, listing_id: int | None = None,
+                                offset: int = Query(default=0, ge=0),
+                                limit: int = Query(default=100, ge=1, le=1000)) -> dict:
+    """Reproducible evidence and decision for individual stored observations."""
+    try:
+        with connection() as conn:
+            total = conn.execute("""SELECT count(*) AS n FROM v2.listing_observation
+                WHERE run_id=%s AND (%s::bigint IS NULL OR listing_id=%s)""",
+                (run_id, listing_id, listing_id)).fetchone()['n']
+            ids = conn.execute("""SELECT listing_id FROM v2.listing_observation
+                WHERE run_id=%s AND (%s::bigint IS NULL OR listing_id=%s)
+                ORDER BY listing_id OFFSET %s LIMIT %s""",
+                (run_id, listing_id, listing_id, offset, limit)).fetchall()
+            rows = classify_run(conn, run_id, listing_ids=[r['listing_id'] for r in ids]) if ids else []
+        return {'run_id': run_id, 'total': total, 'items': [{
+            'listing_id': r['listing_id'], 'source_offer_id': r['source_offer_id'],
+            'source_complex_id': r['source_complex_id'], 'source_area_id': r['source_area_id'],
+            'evidence_grade': r['evidence_grade'], 'payload_id': r['evidence_payload_id'],
+            'payload_sha256': r['evidence_sha256'], 'evidence_reason': r['evidence_reason'],
+            'exclusion_reason': r['exclusion_reason']
+        } for r in rows],
+        'evidence_note': '이관 payload 저장 시각은 개별 상세 수집 시각이나 전체 변경 이력을 증명하지 않습니다.'}
     except Exception as exc:
         _unavailable(exc)
