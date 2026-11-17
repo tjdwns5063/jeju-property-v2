@@ -42,6 +42,18 @@ def test_month_validation():
         with pytest.raises(ValueError): m.month_range(month,month)
 
 
+def test_apply_rejects_unapproved_scope_and_missing_guards(monkeypatch):
+    monkeypatch.setenv('PGDATABASE', 'jeju_property_v2')
+    valid = ['--apply', '--regions', '50110', '--start-month', '202610', '--end-month', '202610', '--refresh', '--spool-root', '/spool', '--expected-snapshot', '149e733c-8b3c-4cf4-8120-1d142c3ef182']
+    for args in (['--apply'], valid[:2] + ['50110', '50130'] + valid[3:],
+                 [x if x != '202610' else '202609' for x in valid],
+                 [x if x != '/spool' else '/tmp' for x in valid],
+                 valid[:-2]):
+        with pytest.raises(SystemExit): m.main(args)
+    monkeypatch.setenv('PGDATABASE', 'real_estate')
+    with pytest.raises(SystemExit): m.main(valid)
+
+
 class FixtureSession:
     def __init__(self, data): self.data = data; self.missing_second = False
     def get(self, url, params, **kwargs):
@@ -75,6 +87,10 @@ def test_isolated_snapshot_update_and_failure(monkeypatch, tmp_path):
     assert len(Spool(tmp_path, completed.name).pages()) == 2
     old=conn.execute('SELECT current_snapshot_id FROM v2.transaction_monthly_checkpoint WHERE region_code=%s AND contract_month=%s',(region,month)).fetchone()['current_snapshot_id']
     assert conn.execute('SELECT count(*) n FROM v2.transaction_row WHERE snapshot_id=%s',(old,)).fetchone()['n']==2
+    conn.commit()
+    with pytest.raises(m.CollectionError, match='Current snapshot changed'):
+        m.store_month(conn,region,month,'REFRESH','test',expected_snapshot='00000000-0000-0000-0000-000000000000',**kw)
+    assert conn.execute('SELECT current_snapshot_id FROM v2.transaction_monthly_checkpoint WHERE region_code=%s AND contract_month=%s',(region,month)).fetchone()['current_snapshot_id']==old
     conn.commit()
     session.missing_second=True
     with pytest.raises(m.CollectionError):

@@ -172,7 +172,7 @@ def fetch_month(region, month, key, page_size=PAGE_SIZE, session=None, sleep=tim
 
 def store_month(conn, region, month, mode, key, *, force=False, session=None,
                 page_size=PAGE_SIZE, sleep=time.sleep, request_delay=REQUEST_DELAY,
-                spool_root=None, replay_run=None):
+                spool_root=None, replay_run=None, expected_snapshot=None):
     """Journal responses before publishing; a run UUID makes replay idempotent."""
     import hashlib
     from psycopg.pq import TransactionStatus
@@ -240,6 +240,8 @@ def store_month(conn, region, month, mode, key, *, force=False, session=None,
                 spool.write('status.json', {'status': 'COMPLETED', 'attempt_run_id': str(run_id)})
                 return {'status': 'ALREADY_COMPLETED', 'run_id': str(run_id)}
             checkpoint = conn.execute('SELECT id,current_snapshot_id FROM v2.transaction_monthly_checkpoint WHERE region_code=%s AND contract_month=%s FOR UPDATE', (region, month)).fetchone()
+            if expected_snapshot is not None and (not checkpoint or str(checkpoint['current_snapshot_id']) != str(expected_snapshot)):
+                raise CollectionError('Current snapshot changed since preflight')
             if checkpoint and checkpoint['current_snapshot_id'] and mode == 'BACKFILL' and not force:
                 return {'status': 'SKIPPED', 'region': region, 'month': month}
             if total == 0 and checkpoint and checkpoint['current_snapshot_id']:
@@ -326,6 +328,8 @@ def main(argv=None):
     parser.add_argument('--refresh', action='store_true')
     parser.add_argument('--apply', action='store_true')
     parser.add_argument('--key-file')
+    parser.add_argument('--spool-root')
+    parser.add_argument('--expected-snapshot')
     args = parser.parse_args(argv)
     if bool(args.start_month) != bool(args.end_month):
         parser.error('Both start and end months are required')
@@ -335,16 +339,33 @@ def main(argv=None):
     months = month_range(start, end)
     mode = 'REFRESH' if args.refresh or not args.start_month else 'BACKFILL'
     if args.apply:
-        parser.error('Stage 2A is BLOCKED: CLI writes are disabled until validation is complete')
+        if (len(args.regions) != 1 or '--regions' not in (argv if argv is not None else sys.argv[1:])
+                or args.start_month != '202610' or args.end_month != '202610'
+                or not args.refresh or args.spool_root != '/spool' or not args.expected_snapshot
+                or os.environ.get('PGDATABASE') != 'jeju_property_v2'):
+            parser.error('Apply requires one explicit region, month 202610, --refresh, /spool, expected snapshot and V2 DB')
+        try:
+            uuid.UUID(args.expected_snapshot)
+        except ValueError:
+            parser.error('Expected snapshot must be a UUID')
     key = source_key(args.key_file)
     conn = None
     failed = False
     try:
+        if args.apply:
+            from .v2_store import db_connect, require_write_permission
+            require_write_permission()
+            conn = db_connect()
+            current = conn.execute('SELECT current_snapshot_id FROM v2.transaction_monthly_checkpoint WHERE region_code=%s AND contract_month=%s', (args.regions[0], months[0])).fetchone()
+            conn.rollback()
+            if not current or str(current['current_snapshot_id']) != args.expected_snapshot:
+                raise CollectionError('Current snapshot does not match preflight')
+            print(json.dumps({'region':args.regions[0], 'month':months[0], 'current_snapshot_id':args.expected_snapshot}), flush=True)
         for region in args.regions:
             for month in months:
                 try:
                     if conn:
-                        result = store_month(conn, region, month, mode, key, force=args.refresh)
+                        result = store_month(conn, region, month, mode, key, force=args.refresh, spool_root=args.spool_root, expected_snapshot=args.expected_snapshot)
                     else:
                         rows, pages, total = fetch_month(region, month, key)
                         result = {'region':region,'month':month,'status':'DRY_RUN','rows':total,'pages':len(pages)}
