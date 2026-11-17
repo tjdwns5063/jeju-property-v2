@@ -1,5 +1,15 @@
 # 단계 1D — 일별 목록 수집 연속성
 
+## 2026-11-18 — Docker 스케줄러로 전환
+
+기존 launchd 실행은 11월 17일 `Operation not permitted`로 실패했다. 해당 등록은 `launchctl disable`과 `bootout`으로 비활성화·언로드했고, 아래의 launchd 준비·활성화 기록은 과거 이력이다. launchd 스크립트와 plist는 저장소에서 제거했다.
+
+V1의 `schedule` 1.2.2, 자식 프로세스 실행 및 `restart: always` 패턴을 V2 전용 `v2-list-scheduler`에 적용했다. `TZ=Asia/Seoul`에서 매일 21:00 `python -u -m collectors.kcr_crawling --apply`를 실행한다. 기존 수동 수집기와 `jeju-property-v2_v2_list_lock` 볼륨 및 PostgreSQL advisory lock을 공유한다. V1 코드·컨테이너는 변경하지 않았다. 운영 컨테이너 로그는 `docker logs jeju-property-v2-v2-list-scheduler-1`로 확인한다.
+
+격리 테스트에서 20:59:59에는 실행되지 않고 21:00에 실제 수집기 명령이 호출됨을 확인했다. 격리 컨테이너의 네트워크와 DB 쓰기는 차단했으며 실제 수집기 쓰기 가드가 호출을 거부했다. 별도 컨테이너에서 스케줄러 프로세스 강제 종료 후 Docker 자동 재시작을 확인했고, 전체 회귀 89개가 통과했다. 운영 V2 DB·API·상세 worker와 V1 crawler는 재시작하지 않았다.
+
+**현재 상태: ACTIVE / FIRST_RUN_PENDING.** 운영 컨테이너가 실행 중이고 다음 예약은 2026-11-18 21:00 KST다. 실제 예약 후 33/33 지역, 오류·중복 충돌 및 일별 API 반영을 확인해야 한다. 11월 17일 누락분은 소급 생성하지 않았다. Mac 또는 Docker가 21:00에 꺼져 있으면 해당 예약은 놓치며 자동 소급 실행하지 않는다.
+
 ## 긴급 수집 (2026-11-16 KST)
 
 23:27 확인: 11월 16일 완료 목록 없음, DB상 RUNNING 목록 없음, Compose 수집 컨테이너 없음, V1 목록 프로세스 없음. V1 목록 정기 수집은 02:00 KST이며 현시각과 다르다. V2 상세 worker는 별도 동작 중이나 직전 3분 수집 로그 없음. V2 DB healthy, 디스크 927 GiB 여유(컨테이너 파일시스템), 기존 V2 백업 `v2_before_password_rotation.dump` 존재(복원 시험 미실시). 수집 전 run 51 관측 7,797행 MD5 `043156350f4e55a823780a2a682ed186`, 전체 payload 60,788건(상세 worker 추가 저장 가능).
@@ -36,18 +46,7 @@ tail -n 100 "$HOME/Library/Logs/jeju-property-v2-daily-list.log"
 tail -n 100 "$HOME/Library/Logs/jeju-property-v2-daily-list-error.log"
 ```
 
-자동화 활성화가 **별도 승인된 뒤에만** 수행할 명령(이번에는 미실행):
-
-```sh
-cd /Users/seongjki/Documents/jeju-property-v2
-docker compose -p jeju-property-v2 -f docker-compose.yml -f docker-compose.collectors.yml build v2-collector
-mkdir -p "$HOME/Library/LaunchAgents"
-cp scripts/launchd/com.jeju-property-v2.daily-list.plist "$HOME/Library/LaunchAgents/"
-launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.jeju-property-v2.daily-list.plist"
-launchctl print "gui/$(id -u)/com.jeju-property-v2.daily-list"
-```
-
-제거·복구는 `launchctl bootout "gui/$(id -u)/com.jeju-property-v2.daily-list"` 후 위 점검 명령과 로그로 현재 실행 유무를 확인하고, 이전 승인된 이미지·설정으로 복원한다. 실행 중인 수집 프로세스를 종료하거나 RUNNING 행을 임의 삭제하지 않는다. 실패한 실행의 복구 수집은 V1 작업과 충돌 여부 및 실제 KST 날짜를 확인한 뒤 동일 프로젝트·동일 잠금 볼륨을 사용하는 아래 명령으로 별도 run을 만든다. 자정 이후에는 과거 날짜로 바꾸지 않는다.
+실행 중인 수집 프로세스를 종료하거나 RUNNING 행을 임의 삭제하지 않는다. 실패한 실행의 복구 수집은 V1 작업과 충돌 여부 및 실제 KST 날짜를 확인한 뒤 동일 프로젝트·동일 잠금 볼륨을 사용하는 아래 명령으로 별도 run을 만든다. 자정 이후에는 과거 날짜로 바꾸지 않는다.
 
 ```sh
 cd /Users/seongjki/Documents/jeju-property-v2

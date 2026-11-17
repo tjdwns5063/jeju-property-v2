@@ -19,5 +19,27 @@ services:
         condition: service_healthy
     restart: "no"
 
+  v2-list-scheduler:
+    image: jeju-property-v2-list-scheduler
+    build:
+      context: ./collectors
+      dockerfile: Dockerfile
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: jeju_property_v2
+      PGUSER: jeju_v2
+      PGPASSWORD: ${V2_DB_PASSWORD:?Set V2_DB_PASSWORD in .env}
+      V2_COLLECTOR_WRITE_ENABLED: "YES"
+      V2_LIST_LOCK_FILE: /run/v2-list-lock/collection.lock
+      TZ: Asia/Seoul
+    volumes:
+      - v2_list_lock:/run/v2-list-lock
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: always
+    command: ["python", "-u", "-m", "collectors.list_scheduler"]
+
 volumes:
   v2_list_lock:
