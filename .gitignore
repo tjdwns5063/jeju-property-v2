@@ -63,3 +63,6 @@ build/
 /kcr-detail-diagnostics.json
 /script_1.json
 /script_2.json
+
+# MOLIT durable local response spool (may contain original API data).
+/.molit-spool/

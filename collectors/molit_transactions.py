@@ -92,9 +92,9 @@ def request_page(session, key, region, month, page, page_size, sleep=time.sleep,
                 raise CollectionError("MOLIT API response omitted totalCount")
             returned_page = root.findtext(".//pageNo")
             returned_size = root.findtext(".//numOfRows")
-            if returned_page is not None and int(returned_page) != page:
+            if returned_page is None or int(returned_page) != page:
                 raise CollectionError("MOLIT response pageNo did not match the requested page")
-            if returned_size is not None and int(returned_size) != page_size:
+            if returned_size is None or int(returned_size) != page_size:
                 raise CollectionError("MOLIT response numOfRows did not match the requested page size")
             return int(total_text), root.findall(".//item"), response.content
         except CollectionError:
@@ -171,75 +171,157 @@ def fetch_month(region, month, key, page_size=PAGE_SIZE, session=None, sleep=tim
 
 
 def store_month(conn, region, month, mode, key, *, force=False, session=None,
-                page_size=PAGE_SIZE, sleep=time.sleep, request_delay=REQUEST_DELAY):
-    """Publish one complete month atomically; keep failed fetched pages when possible.
-
-    The transaction-scoped global lock serializes checkpoint ID allocation as the
-    imported checkpoint table has neither an identity nor a sequence.
-    """
+                page_size=PAGE_SIZE, sleep=time.sleep, request_delay=REQUEST_DELAY,
+                spool_root=None, replay_run=None):
+    """Journal responses before publishing; a run UUID makes replay idempotent."""
     import hashlib
     from psycopg.pq import TransactionStatus
+    from .molit_spool import Spool
     if conn.info.transaction_status != TransactionStatus.IDLE:
         raise RuntimeError('A new idle connection is required for atomic publication')
     if region not in REGIONS or mode not in ('BACKFILL', 'REFRESH'):
         raise ValueError('Invalid region or mode')
     month_range(month, month)
-    if page_size < 1 or request_delay < 0:
-        raise ValueError('Invalid page size or request delay')
-    run_id, snapshot_id = uuid.uuid4(), uuid.uuid4()
-    with conn.transaction():
-        conn.execute("SELECT pg_advisory_xact_lock(hashtext('v2-molit-transactions'))")
-        checkpoint = conn.execute('SELECT id, current_snapshot_id FROM v2.transaction_monthly_checkpoint WHERE region_code=%s AND contract_month=%s FOR UPDATE', (region, month)).fetchone()
-        if checkpoint and checkpoint['current_snapshot_id'] and mode == 'BACKFILL' and not force:
-            return {'status': 'SKIPPED', 'region': region, 'month': month}
-        conn.execute("INSERT INTO v2.transaction_backfill_run(id,run_kind,status,started_at) VALUES(%s,%s,'RUNNING',now())", (run_id, mode))
-        if checkpoint:
-            checkpoint_id = checkpoint['id']
-        else:
-            checkpoint_id = conn.execute('SELECT COALESCE(max(id),0)+1 AS id FROM v2.transaction_monthly_checkpoint').fetchone()['id']
-            conn.execute('INSERT INTO v2.transaction_monthly_checkpoint(id,region_code,contract_month) VALUES(%s,%s,%s)', (checkpoint_id, region, month))
-        conn.execute("UPDATE v2.transaction_monthly_checkpoint SET last_attempt_run_id=%s,last_attempt_status='RUNNING',updated_at=now() WHERE id=%s", (run_id, checkpoint_id))
-        conn.execute("INSERT INTO v2.transaction_month_snapshot(id,checkpoint_id,run_id,status,started_at) VALUES(%s,%s,%s,'RUNNING',now())", (snapshot_id, checkpoint_id, run_id))
-        try:
-            def persist_page(page, total, raw, parsed):
-                xml = raw.decode('utf-8')
-                digest = hashlib.sha256(raw).hexdigest()
-                payload = conn.execute("""INSERT INTO v2.source_payload(provider,content_type,sha256,raw_body,raw_json,source_uri,fetched_at,parser_version)
-                    VALUES('MOLIT','application/xml',%s,%s,%s,%s,now(),'molit-v2-1') RETURNING id""",
-                    (digest, xml, Jsonb({'region': region, 'month': month, 'page': page, 'page_size': page_size, 'total_count': total, 'http_status': 200}), BASE_URL)).fetchone()['id']
-                conn.execute('INSERT INTO v2.transaction_source_page(snapshot_id,page_number,total_count,source_payload_id,raw_xml,raw_hash,fetched_at) VALUES(%s,%s,%s,%s,%s,%s,now())', (snapshot_id,page,total,payload,xml,digest))
-                columns = ('contract_date','apt_name','apt_seq','umd_nm','umd_cd','jibun','bonbun','bubun','land_cd','road_nm','exclu_use_ar','deal_amount','floor','build_year','cancel_deal_type','cancel_deal_day','dealing_type','registered_at')
-                for index, row in enumerate(parsed, (page-1)*page_size+1):
-                    conn.execute('''INSERT INTO v2.transaction_row(snapshot_id,item_ordinal,contract_date,apt_name,apt_seq,umd_nm,umd_cd,jibun,bonbun,bubun,land_cd,road_nm,exclu_use_ar,deal_amount_krw,floor,build_year,cancel_deal_type,cancel_deal_day,dealing_type,registered_at,source_item)
-                        VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)''', (snapshot_id,index,*[row[k] for k in columns],Jsonb(row['raw_item'])))
-            # Validation failures retain prior fetched pages; DB failures roll back all changes.
-            def persist_response(page, response):
-                raw = response.content
-                conn.execute("""INSERT INTO v2.source_payload(provider,content_type,sha256,raw_body,raw_json,source_uri,fetched_at,parser_version)
-                    VALUES('MOLIT','application/xml',%s,%s,%s,%s,now(),'molit-v2-1')""",
-                    (hashlib.sha256(raw).hexdigest(), raw.decode('utf-8', errors='replace'),
-                     Jsonb({'region':region,'month':month,'page':page,'page_size':page_size,
-                            'http_status':response.status_code,'snapshot_id':str(snapshot_id)}), BASE_URL))
-            rows, pages, total = fetch_month(region, month, key, page_size, session, sleep, request_delay, persist_page, persist_response)
+    if page_size < 1 or request_delay < 0 or not spool_root:
+        raise ValueError('Valid page size, delay, and persistent spool root are required')
+    source_id = uuid.UUID(str(replay_run)) if replay_run else uuid.uuid4()
+    run_id = uuid.uuid4() if replay_run else source_id
+    if replay_run and not (Path(spool_root) / str(source_id)).is_dir():
+        raise FileNotFoundError('Replay journal does not exist')
+    spool = Spool(spool_root, source_id)
+    meta = {'run_id': str(source_id), 'region': region, 'month': month,
+            'mode': mode, 'page_size': page_size}
+    if replay_run:
+        meta = spool.read('run.json')
+        if (meta['run_id'], meta['region'], meta['month'], meta['mode'], meta['page_size']) != (str(source_id), region, month, mode, page_size):
+            raise ValueError('Replay parameters do not match journal')
+    else:
+        spool.write('run.json', meta)
+    started = time.monotonic()
+    journal_failed = False
+    try:
+        if replay_run:
+            if not spool.read('fetch-complete.json')['complete']:
+                raise CollectionError('Journal fetch was not completed')
+            entries = spool.pages()
+            class Response:
+                def __init__(self, entry, raw):
+                    self.content, self.status_code = raw, entry['http_status']
+                def raise_for_status(self):
+                    if self.status_code >= 400:
+                        raise CollectionError('Stored HTTP error')
+            class Session:
+                def get(self, url, params, **kwargs):
+                    matches = [(e, b) for e, b in entries if e['page'] == params['pageNo'] and e['http_status'] == 200]
+                    if not matches:
+                        raise CollectionError('Stored page missing')
+                    return Response(*matches[-1])
+            session = Session()
+        def on_response(page, response):
+            nonlocal journal_failed
+            try:
+                spool.response(page, response, meta)
+            except OSError:
+                journal_failed = True
+                raise
+        rows, pages, total = fetch_month(region, month, key, page_size, session, sleep,
+                                         request_delay, on_response=None if replay_run else on_response)
+        if not replay_run:
+            try:
+                spool.write('fetch-complete.json', {'complete': True, 'pages': len(pages), 'rows': total,
+                                                   'elapsed_seconds': round(time.monotonic()-started, 3)})
+            except OSError:
+                journal_failed = True
+                raise
+        with conn.transaction():
+            conn.execute("SELECT pg_advisory_xact_lock(hashtext('v2-molit-transactions'))")
+            prior = conn.execute("SELECT status FROM v2.transaction_month_snapshot WHERE id=%s", (source_id,)).fetchone()
+            if prior and prior['status'] == 'COMPLETED':
+                spool.write('status.json', {'status': 'COMPLETED', 'attempt_run_id': str(run_id)})
+                return {'status': 'ALREADY_COMPLETED', 'run_id': str(run_id)}
+            checkpoint = conn.execute('SELECT id,current_snapshot_id FROM v2.transaction_monthly_checkpoint WHERE region_code=%s AND contract_month=%s FOR UPDATE', (region, month)).fetchone()
+            if checkpoint and checkpoint['current_snapshot_id'] and mode == 'BACKFILL' and not force:
+                return {'status': 'SKIPPED', 'region': region, 'month': month}
             if total == 0 and checkpoint and checkpoint['current_snapshot_id']:
                 previous = conn.execute('SELECT actual_count FROM v2.transaction_month_snapshot WHERE id=%s', (checkpoint['current_snapshot_id'],)).fetchone()
                 if previous and previous['actual_count'] > 0:
                     raise CollectionError('Unexpected zero after a nonempty snapshot')
-            conn.execute("UPDATE v2.transaction_month_snapshot SET status='COMPLETED',expected_count=%s,actual_count=%s,finished_at=now() WHERE id=%s", (total,len(rows),snapshot_id))
-            conn.execute("UPDATE v2.transaction_monthly_checkpoint SET current_snapshot_id=%s,last_success_run_id=%s,last_success_at=now(),last_attempt_status='COMPLETED',updated_at=now() WHERE id=%s", (snapshot_id,run_id,checkpoint_id))
+            if replay_run:
+                conn.execute("INSERT INTO v2.transaction_backfill_run(id,run_kind,status,started_at,finished_at,error_summary) VALUES(%s,%s,'FAILED',now(),now(),'Interrupted or retried from durable journal') ON CONFLICT(id) DO NOTHING", (source_id,mode))
+            conn.execute("INSERT INTO v2.transaction_backfill_run(id,run_kind,status,started_at) VALUES(%s,%s,'RUNNING',now())", (run_id, mode))
+            if checkpoint:
+                checkpoint_id = checkpoint['id']
+            else:
+                checkpoint_id = conn.execute('SELECT COALESCE(max(id),0)+1 AS id FROM v2.transaction_monthly_checkpoint').fetchone()['id']
+                conn.execute('INSERT INTO v2.transaction_monthly_checkpoint(id,region_code,contract_month) VALUES(%s,%s,%s)', (checkpoint_id,region,month))
+            snapshot_id = source_id
+            conn.execute("INSERT INTO v2.transaction_month_snapshot(id,checkpoint_id,run_id,status,started_at) VALUES(%s,%s,%s,'RUNNING',now())", (snapshot_id,checkpoint_id,run_id))
+            columns = ('contract_date','apt_name','apt_seq','umd_nm','umd_cd','jibun','bonbun','bubun','land_cd','road_nm','exclu_use_ar','deal_amount','floor','build_year','cancel_deal_type','cancel_deal_day','dealing_type','registered_at')
+            offset = 0
+            for page, page_total, raw in pages:
+                xml = raw.decode('utf-8')
+                digest = hashlib.sha256(raw).hexdigest()
+                payload = conn.execute("""INSERT INTO v2.source_payload(provider,content_type,sha256,raw_body,raw_json,source_uri,fetched_at,parser_version)
+                    VALUES('MOLIT','application/xml',%s,%s,%s,%s,now(),'molit-v2-1') RETURNING id""", (digest,xml,Jsonb({'region':region,'month':month,'page':page,'page_size':page_size,'total_count':page_total}),BASE_URL)).fetchone()['id']
+                conn.execute('INSERT INTO v2.transaction_source_page(snapshot_id,page_number,total_count,source_payload_id,raw_xml,raw_hash,fetched_at) VALUES(%s,%s,%s,%s,%s,%s,now())', (snapshot_id,page,page_total,payload,xml,digest))
+                items = ET.fromstring(raw).findall('.//item')
+                for item in items:
+                    offset += 1
+                    row = parse_transaction(item,region,month)
+                    conn.execute("""INSERT INTO v2.transaction_row(snapshot_id,item_ordinal,contract_date,apt_name,apt_seq,umd_nm,umd_cd,jibun,bonbun,bubun,land_cd,road_nm,exclu_use_ar,deal_amount_krw,floor,build_year,cancel_deal_type,cancel_deal_day,dealing_type,registered_at,source_item)
+                        VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""", (snapshot_id,offset,*[row[k] for k in columns],Jsonb(row['raw_item'])))
+            count = conn.execute('SELECT count(*) AS n FROM v2.transaction_row WHERE snapshot_id=%s', (snapshot_id,)).fetchone()['n']
+            if count != total or offset != total:
+                raise CollectionError('Persisted row count mismatch')
+            conn.execute("UPDATE v2.transaction_month_snapshot SET status='COMPLETED',expected_count=%s,actual_count=%s,finished_at=now() WHERE id=%s", (total,count,snapshot_id))
+            conn.execute("UPDATE v2.transaction_monthly_checkpoint SET current_snapshot_id=%s,last_success_run_id=%s,last_attempt_run_id=%s,last_success_at=now(),last_attempt_status='COMPLETED',updated_at=now() WHERE id=%s", (snapshot_id,run_id,run_id,checkpoint_id))
             conn.execute("UPDATE v2.transaction_backfill_run SET status='COMPLETED',finished_at=now() WHERE id=%s", (run_id,))
-        except (CollectionError, UnicodeError) as exc:
-            conn.execute("UPDATE v2.transaction_month_snapshot SET status='FAILED',error_summary=%s,finished_at=now() WHERE id=%s", (type(exc).__name__,snapshot_id))
-            conn.execute("UPDATE v2.transaction_backfill_run SET status='FAILED',error_summary=%s,finished_at=now() WHERE id=%s", (type(exc).__name__,run_id))
-            conn.execute("UPDATE v2.transaction_monthly_checkpoint SET last_attempt_status='FAILED',updated_at=now() WHERE id=%s", (checkpoint_id,))
-            return {'status':'FAILED','region':region,'month':month,'error':str(exc)}
-    return {'status':'COMPLETED','region':region,'month':month,'rows':total}
+        spool.write('status.json', {'status':'COMPLETED', 'attempt_run_id': str(run_id)})
+        return {'status':'COMPLETED','region':region,'month':month,'rows':total,'pages':len(pages),'run_id':str(run_id),'elapsed_seconds':round(time.monotonic()-started,3)}
+    except Exception as exc:
+        if journal_failed:
+            raise
+        # Journal first: a disconnected DB cannot acknowledge failure.
+        spool.write('status.json', {'status':'FAILED', 'attempt_run_id':str(run_id), 'error_type':type(exc).__name__})
+        try:
+            conn.rollback()
+            with conn.transaction():
+                conn.execute("INSERT INTO v2.transaction_backfill_run(id,run_kind,status,started_at,finished_at,error_summary) VALUES(%s,%s,'FAILED',now(),now(),%s) ON CONFLICT(id) DO UPDATE SET status='FAILED',finished_at=now(),error_summary=EXCLUDED.error_summary WHERE v2.transaction_backfill_run.status <> 'COMPLETED'", (run_id,mode,type(exc).__name__))
+        except Exception:
+            pass
+        raise
+
+def reconcile_run(conn, spool_root, run_id):
+    """Reconcile a stopped run after reconnecting; never publish incomplete pages."""
+    from psycopg.pq import TransactionStatus
+    from .molit_spool import Spool
+    if conn.info.transaction_status != TransactionStatus.IDLE:
+        raise RuntimeError('A new idle connection is required for reconciliation')
+    source_id = uuid.UUID(str(run_id))
+    if not (Path(spool_root) / str(source_id)).is_dir():
+        raise FileNotFoundError('Journal does not exist')
+    spool = Spool(spool_root, source_id)
+    meta = spool.read('run.json')
+    if meta['run_id'] != str(source_id):
+        raise ValueError('Journal run ID does not match its directory')
+    spool.pages()  # Check the integrity of every persisted response.
+    with conn.transaction():
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext('v2-molit-transactions'))")
+        prior = conn.execute('SELECT status FROM v2.transaction_month_snapshot WHERE id=%s', (source_id,)).fetchone()
+        if prior and prior['status'] == 'COMPLETED':
+            status = 'COMPLETED'
+        else:
+            status = 'RECOVERY_PENDING' if (spool.path / 'fetch-complete.json').is_file() else 'INCOMPLETE'
+            conn.execute("INSERT INTO v2.transaction_backfill_run(id,run_kind,status,started_at,finished_at,error_summary) VALUES(%s,%s,'FAILED',now(),now(),%s) ON CONFLICT(id) DO NOTHING", (source_id, meta['mode'], status))
+    spool.write('status.json', {'status': status, 'attempt_run_id': str(source_id)})
+    return status
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description='V2 MOLIT monthly snapshot collector')
     parser.add_argument('--start-month')
     parser.add_argument('--end-month')
+    parser.add_argument('--months', type=int, default=6, help='Recent months including the current month (default: 6)')
     parser.add_argument('--regions', nargs='+', choices=REGIONS, default=list(REGIONS))
     parser.add_argument('--refresh', action='store_true')
     parser.add_argument('--apply', action='store_true')
@@ -247,7 +329,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if bool(args.start_month) != bool(args.end_month):
         parser.error('Both start and end months are required')
-    start, end = (args.start_month, args.end_month) if args.start_month else default_month_range()
+    if args.months < 1:
+        parser.error('--months must be positive')
+    start, end = (args.start_month, args.end_month) if args.start_month else default_month_range(count=args.months)
     months = month_range(start, end)
     mode = 'REFRESH' if args.refresh or not args.start_month else 'BACKFILL'
     if args.apply:
