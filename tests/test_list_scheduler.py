@@ -35,3 +35,12 @@ def test_failure_is_logged_and_does_not_stop_scheduler(monkeypatch, capsys):
     monkeypatch.setattr(subprocess, 'run', fail)
     list_scheduler.run_collection()
     assert '종료코드 1' in capsys.readouterr().out
+
+
+def test_transaction_job_uses_existing_scheduler_command(monkeypatch):
+    monkeypatch.setenv('MOLIT_SPOOL_ROOT', '/spool')
+    monkeypatch.setenv('MOLIT_LOCK_FILE', '/lock/refresh.lock')
+    calls = []
+    monkeypatch.setattr(subprocess, 'run', lambda command, check: calls.append((command, check)))
+    list_scheduler.run_transactions()
+    assert calls == [([sys.executable, '-u', '-m', 'collectors.molit_refresh', '--spool-root', '/spool', '--lock-file', '/lock/refresh.lock'], True)]

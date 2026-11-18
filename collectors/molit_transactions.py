@@ -172,7 +172,8 @@ def fetch_month(region, month, key, page_size=PAGE_SIZE, session=None, sleep=tim
 
 def store_month(conn, region, month, mode, key, *, force=False, session=None,
                 page_size=PAGE_SIZE, sleep=time.sleep, request_delay=REQUEST_DELAY,
-                spool_root=None, replay_run=None, expected_snapshot=None):
+                spool_root=None, replay_run=None, expected_snapshot=None, check_expected=False,
+                check_guard=None):
     """Journal responses before publishing; a run UUID makes replay idempotent."""
     import hashlib
     from psycopg.pq import TransactionStatus
@@ -224,6 +225,8 @@ def store_month(conn, region, month, mode, key, *, force=False, session=None,
             except OSError:
                 journal_failed = True
                 raise
+            if check_guard:
+                check_guard()
         rows, pages, total = fetch_month(region, month, key, page_size, session, sleep,
                                          request_delay, on_response=None if replay_run else on_response)
         if not replay_run:
@@ -233,6 +236,8 @@ def store_month(conn, region, month, mode, key, *, force=False, session=None,
             except OSError:
                 journal_failed = True
                 raise
+        if check_guard:
+            check_guard()
         with conn.transaction():
             conn.execute("SELECT pg_advisory_xact_lock(hashtext('v2-molit-transactions'))")
             prior = conn.execute("SELECT status FROM v2.transaction_month_snapshot WHERE id=%s", (source_id,)).fetchone()
@@ -240,7 +245,8 @@ def store_month(conn, region, month, mode, key, *, force=False, session=None,
                 spool.write('status.json', {'status': 'COMPLETED', 'attempt_run_id': str(run_id)})
                 return {'status': 'ALREADY_COMPLETED', 'run_id': str(run_id)}
             checkpoint = conn.execute('SELECT id,current_snapshot_id FROM v2.transaction_monthly_checkpoint WHERE region_code=%s AND contract_month=%s FOR UPDATE', (region, month)).fetchone()
-            if expected_snapshot is not None and (not checkpoint or str(checkpoint['current_snapshot_id']) != str(expected_snapshot)):
+            current_snapshot = checkpoint['current_snapshot_id'] if checkpoint else None
+            if (check_expected or expected_snapshot is not None) and str(current_snapshot) != str(expected_snapshot):
                 raise CollectionError('Current snapshot changed since preflight')
             if checkpoint and checkpoint['current_snapshot_id'] and mode == 'BACKFILL' and not force:
                 return {'status': 'SKIPPED', 'region': region, 'month': month}
