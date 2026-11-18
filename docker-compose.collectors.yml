@@ -32,7 +32,7 @@ services:
       PGPASSWORD: ${V2_DB_PASSWORD:?Set V2_DB_PASSWORD in .env}
       V2_COLLECTOR_WRITE_ENABLED: "YES"
       V2_LIST_LOCK_FILE: /run/v2-list-lock/collection.lock
-      MOLIT_SCHEDULE_ENABLED: "NO"
+      MOLIT_SCHEDULE_ENABLED: "YES"
       MOLIT_SPOOL_ROOT: /var/lib/v2-molit/spool
       MOLIT_LOCK_FILE: /var/lib/v2-molit/refresh.lock
       MOLIT_API_KEY: ${MOLIT_API_KEY:-}
@@ -40,6 +40,7 @@ services:
     volumes:
       - v2_list_lock:/run/v2-list-lock
       - v2_molit_spool:/var/lib/v2-molit
+      - ${HOME}/Library/Application Support/jeju-property-v2/molit-spool:/var/lib/v2-molit/spool
     depends_on:
       db:
         condition: service_healthy
