@@ -7,7 +7,8 @@ from .rules import (SourceEvidence, asking_exclusion_reason,
 
 
 def classify_run(conn, run_id: int, *, source_complex_id: str | None = None,
-                 listing_ids: list[int] | None = None) -> list[dict]:
+                 listing_ids: list[int] | None = None,
+                 parsed_details: dict | None = None) -> list[dict]:
     # A row per observation: independent arrays avoid multiplying observations
     # when a listing has multiple retained payloads.
     rows = conn.execute("""
@@ -55,8 +56,13 @@ def classify_run(conn, run_id: int, *, source_complex_id: str | None = None,
     sources = defaultdict(list)
     for p in legacy:
         sources[('legacy', p['raw_id'])].append(SourceEvidence('LEGACY', p['id'], p['sha256'], p['stored_at'], p['offer_id'], p['complex_id']))
+    if parsed_details is None:
+        parsed_details = {}
     for p in details:
-        offer, complex_id, conflict = parse_direct_source_identity(p['raw_body'] or '')
+        key = (p['id'], p['sha256'])
+        if key not in parsed_details:
+            parsed_details[key] = parse_direct_source_identity(p['raw_body'] or '')
+        offer, complex_id, conflict = parsed_details[key]
         sources[('detail', p['source_uri'].rsplit('/', 1)[-1])].append(
             SourceEvidence('DIRECT', p['id'], p['sha256'], p['stored_at'], offer, complex_id, p['fetched_at'], conflict))
     result = []

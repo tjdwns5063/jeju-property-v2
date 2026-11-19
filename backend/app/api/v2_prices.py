@@ -6,16 +6,16 @@ All queries use the V2 read-only database connection.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from fastapi import APIRouter, HTTPException, Query
 
 from ..db import connection
 from ..domain.price_response import POLICY_VERSION, compare_prices
-from ..domain.rules import AREA_TOLERANCE_M2, transaction_window_bounds
+from ..domain.rules import AREA_TOLERANCE_M2, KST, transaction_window_bounds
 from ..domain.asking import classify_run, select_area
-from collections import Counter
+from collections import Counter, defaultdict
 
 router = APIRouter(prefix="/api/v2", tags=["v2-price-domain"])
 
@@ -26,7 +26,8 @@ def _unavailable(exc: Exception) -> None:
 
 @router.get("/complexes")
 def search_complexes(query: str = Query(default="", max_length=120),
-                     limit: int = Query(default=25, ge=1, le=100)) -> dict:
+                     limit: int = Query(default=25, ge=1, le=100),
+                     offset: int = Query(default=0, ge=0)) -> dict:
     """A KCR-anchored directory; an unlinked complex is still visible."""
     sql = """
         SELECT c.primary_kcr_apt_idx AS kcr_apt_idx, c.name, c.address,
@@ -43,11 +44,11 @@ def search_complexes(query: str = Query(default="", max_length=120),
           AND (%s='' OR coalesce(c.name,'') ILIKE '%%' || %s || '%%'
                     OR coalesce(c.address,'') ILIKE '%%' || %s || '%%')
         ORDER BY c.name NULLS LAST, c.primary_kcr_apt_idx
-        LIMIT %s
+        LIMIT %s OFFSET %s
     """
     try:
         with connection() as conn:
-            rows = conn.execute(sql, (query, query, query, limit)).fetchall()
+            rows = conn.execute(sql, (query, query, query, limit, offset)).fetchall()
         return {"items": [dict(row) for row in rows], "returned": len(rows)}
     except Exception as exc:
         _unavailable(exc)
@@ -184,6 +185,49 @@ def complex_comparison(
         _unavailable(exc)
 
 
+@router.get("/asking-availability")
+def asking_availability() -> dict:
+    """Find the latest eligible day per complex and source area."""
+    today = datetime.now(KST).date()
+    availability = defaultdict(dict)
+    parsed_details = {}
+    try:
+        with connection() as conn:
+            candidates = conn.execute("""
+                SELECT d.day, d.run_id, o.source_complex_id, o.source_area_id, o.listing_id
+                FROM v2.daily_complete_list_run d
+                JOIN v2.crawl_run r ON r.id=d.run_id
+                JOIN v2.listing_observation o ON o.run_id=d.run_id
+                WHERE d.day BETWEEN %s AND %s
+                  AND (r.scope_json->'duplicate_audit'->>'conflicting_offer_count')::int = 0
+                  AND o.source_complex_id IS NOT NULL AND o.source_area_id IS NOT NULL
+                  AND o.area_status='VERIFIED' AND o.trade_type='매매'
+                  AND o.price_provenance='SOURCE_PARSED' AND o.price_parse_status='PARSED'
+                  AND o.price_amount_krw>0
+                ORDER BY d.day DESC, d.run_id, o.listing_id
+            """, (today - timedelta(days=179), today)).fetchall()
+            runs = {}
+            for row in candidates:
+                key = (row['day'], row['run_id'])
+                pair = (row['source_complex_id'], row['source_area_id'])
+                runs.setdefault(key, {}).setdefault(pair, []).append(row['listing_id'])
+            for (day, run_id), pairs in runs.items():
+                age = (today - day).days
+                pending = {pair: ids for pair, ids in pairs.items()
+                           if pair[1] not in availability.get(pair[0], {})}
+                while pending:
+                    batch = [listing_id for ids in pending.values() for listing_id in ids[:4]]
+                    for row in classify_run(conn, run_id, listing_ids=batch, parsed_details=parsed_details):
+                        if row['exclusion_reason'] is None:
+                            complex_id, area_id = row['source_complex_id'], row['source_area_id']
+                            availability[complex_id][area_id] = age
+                            pending.pop((complex_id, area_id), None)
+                    pending = {pair: ids[4:] for pair, ids in pending.items() if len(ids) > 4}
+        return {"asking_area_age_days": dict(availability)}
+    except Exception as exc:
+        _unavailable(exc)
+
+
 @router.get("/data-quality")
 def data_quality() -> dict:
     """Evidence for deciding what can be shown, rather than a fake completeness %."""
@@ -206,7 +250,9 @@ def data_quality() -> dict:
         with connection() as conn:
             result = dict(conn.execute(sql).fetchone())
             runs = conn.execute("SELECT day,run_id FROM v2.daily_complete_list_run ORDER BY day").fetchall()
-            classifications = [(run, classify_run(conn, run['run_id'])) for run in runs]
+            parsed_details = {}
+            classifications = [(run, classify_run(conn, run['run_id'], parsed_details=parsed_details))
+                               for run in runs]
             reasons = Counter(r['exclusion_reason'] or 'INCLUDED' for _, rows in classifications for r in rows)
             result['verified_daily_sale_memberships'] = reasons.get('INCLUDED', 0)
             result['asking_observation_count'] = sum(reasons.values())
@@ -214,6 +260,16 @@ def data_quality() -> dict:
             result['asking_days'] = [{'date': run['day'].isoformat(), 'run_id': run['run_id'],
                 'observation_count': len(rows), 'included': sum(r['exclusion_reason'] is None for r in rows)}
                 for run, rows in classifications]
+            today = datetime.now(KST).date()
+            availability = {}
+            for run, rows in classifications:
+                age = (today - run['day']).days
+                if 0 <= age < 180:
+                    for row in rows:
+                        if row['exclusion_reason'] is None:
+                            areas = availability.setdefault(row['source_complex_id'], {})
+                            areas[row['source_area_id']] = age
+            result['asking_area_age_days'] = availability
             result['asking_policy_version'] = 'kcr-asking-1b-2026-11'
             result['asking_evidence_note'] = '이관 payload 저장 시각은 개별 V1 상세 수집 시각이나 전체 변경 이력을 증명하지 않습니다.'
         if result["latest_complete_list_day"] is not None:

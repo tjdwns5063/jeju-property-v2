@@ -78,6 +78,32 @@ def asking_days(apt_idx: str, area_m2: Decimal = Query(gt=0),
         "note": "이관 payload 저장 시각은 개별 V1 상세 수집 시각을 증명하지 않습니다."}
 
 
+@app.get("/api/v2/complexes/kcr/{apt_idx}/asking-listings")
+def asking_listings(apt_idx: str, day: date, area_m2: Decimal = Query(gt=0),
+                   source_area_id: str | None = None) -> dict:
+    """Observations included in the same daily median, for one completed day."""
+    try:
+        with connection() as conn:
+            area_id = select_area(conn, apt_idx, area_m2, source_area_id)
+            run = conn.execute(
+                "SELECT run_id FROM v2.daily_complete_list_run WHERE day=%s", (day,)
+            ).fetchone()
+            rows = classify_run(conn, run['run_id'], source_complex_id=apt_idx) if run else []
+            included = [r for r in rows if r['exclusion_reason'] is None
+                        and r['source_complex_id'] == apt_idx and area_id is not None
+                        and r['source_area_id'] == area_id]
+        return {"date": day.isoformat(), "observed": run is not None,
+                "source_area_id": area_id, "sample_size": len(included),
+                "items": [{"source_offer_id": r['source_offer_id'],
+                           "price_amount_krw": str(r['price_amount_krw']),
+                           "exclusive_area_m2": str(r['exclusive_area_m2'])}
+                          for r in included]}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Asking listings unavailable") from exc
+
+
 # Phase 2 read model. Routes are independent from the collector adapters.
 from .api.v2_prices import router as v2_price_router
 app.include_router(v2_price_router)
