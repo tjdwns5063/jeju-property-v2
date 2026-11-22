@@ -12,8 +12,12 @@ services:
       - "127.0.0.1:5433:5432"
     volumes:
       - jeju_v2_pgdata:/var/lib/postgresql/data
-      - ./db/migrations/0001_core.sql:/docker-entrypoint-initdb.d/0001_core.sql:ro
-      - ./db/migrations/0002_import_support.sql:/docker-entrypoint-initdb.d/0002_import_support.sql:ro
+      - type: bind
+        source: ./db/bootstrap/v2.sql
+        target: /docker-entrypoint-initdb.d/0001_v2.sql
+        read_only: true
+        bind:
+          create_host_path: false
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U jeju_v2 -d jeju_property_v2"]
       interval: 5s

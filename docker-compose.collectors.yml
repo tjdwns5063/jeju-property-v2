@@ -47,6 +47,29 @@ services:
     restart: always
     command: ["python", "-u", "-m", "collectors.list_scheduler"]
 
+  v2-pipeline-monitor:
+    image: jeju-property-v2-list-scheduler
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: jeju_property_v2
+      PGUSER: jeju_v2
+      PGPASSWORD: ${V2_DB_PASSWORD:?Set V2_DB_PASSWORD in .env}
+    volumes:
+      - type: bind
+        source: ${HOME}/Library/Application Support/jeju-property-v2/molit-spool
+        target: /spool
+        read_only: true
+        bind:
+          create_host_path: false
+    restart: always
+    command: ["python", "-u", "-m", "collectors.pipeline_monitor"]
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+
 volumes:
   v2_list_lock:
   v2_molit_spool:

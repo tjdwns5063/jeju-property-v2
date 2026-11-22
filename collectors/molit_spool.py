@@ -10,7 +10,7 @@ from uuid import UUID
 
 
 class Spool:
-    def __init__(self, root, run_id):
+    def __init__(self, root, run_id, *, create=True):
         root = Path(root)
         if not root.is_absolute() or not root.is_dir():
             raise ValueError('Spool root must be an existing absolute persistent directory')
@@ -18,6 +18,8 @@ class Spool:
             raise PermissionError('Spool root must be private (0700)')
         self.path = root / str(UUID(str(run_id)))
         if not self.path.exists():
+            if not create:
+                raise FileNotFoundError('Journal directory does not exist')
             self.path.mkdir(mode=0o700)
             self._sync_dir(root)
         if self.path.stat().st_mode & 0o077:

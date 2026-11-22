@@ -197,6 +197,12 @@ def store_month(conn, region, month, mode, key, *, force=False, session=None,
         if (meta['run_id'], meta['region'], meta['month'], meta['mode'], meta['page_size']) != (str(source_id), region, month, mode, page_size):
             raise ValueError('Replay parameters do not match journal')
     else:
+        if not check_expected and expected_snapshot is None:
+            row = conn.execute('SELECT current_snapshot_id FROM v2.transaction_monthly_checkpoint WHERE region_code=%s AND contract_month=%s', (region, month)).fetchone()
+            conn.rollback()
+            expected_snapshot = row['current_snapshot_id'] if row else None
+            check_expected = True
+        meta['base_snapshot_id'] = str(expected_snapshot) if expected_snapshot else None
         spool.write('run.json', meta)
     started = time.monotonic()
     journal_failed = False
@@ -246,6 +252,8 @@ def store_month(conn, region, month, mode, key, *, force=False, session=None,
                 return {'status': 'ALREADY_COMPLETED', 'run_id': str(run_id)}
             checkpoint = conn.execute('SELECT id,current_snapshot_id FROM v2.transaction_monthly_checkpoint WHERE region_code=%s AND contract_month=%s FOR UPDATE', (region, month)).fetchone()
             current_snapshot = checkpoint['current_snapshot_id'] if checkpoint else None
+            if replay_run and meta.get('base_snapshot_id') != (str(current_snapshot) if current_snapshot else None):
+                raise CollectionError('Journal base snapshot does not match the current pointer')
             if (check_expected or expected_snapshot is not None) and str(current_snapshot) != str(expected_snapshot):
                 raise CollectionError('Current snapshot changed since preflight')
             if checkpoint and checkpoint['current_snapshot_id'] and mode == 'BACKFILL' and not force:

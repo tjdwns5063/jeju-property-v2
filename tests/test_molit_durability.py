@@ -392,3 +392,63 @@ def test_connection_terminated_after_commit_replays_without_duplicate(conn, tmp_
         assert fresh.execute('SELECT count(*) AS n FROM v2.transaction_row WHERE snapshot_id=%s', (journal.name,)).fetchone()['n'] == 2
         fresh.commit()
     finally: fresh.close()
+
+
+@pytest.mark.parametrize('legacy', [False, True])
+def test_stale_journal_cannot_replace_newer_snapshot(conn, tmp_path, legacy):
+    from collectors.molit_monitor import check_spool
+    from collectors.molit_spool import Spool
+
+    tmp_path.chmod(0o700)
+    kw = dict(page_size=1, spool_root=tmp_path, session=Session(), sleep=lambda _: None)
+    before = pointer(conn)
+    with pytest.raises(Exception):
+        m.store_month(Broken(conn, 'INSERT INTO v2.transaction_row'), '50110', '200401', 'REFRESH', '', **kw)
+    journal = next(tmp_path.iterdir())
+    source = Spool(tmp_path, journal.name)
+    meta = source.read('run.json')
+    assert meta['base_snapshot_id'] == (str(before) if before else None)
+    assert check_spool(conn, tmp_path)['journals'][0]['status'] == 'RECOVERY_PENDING'
+    conn.rollback()
+    if legacy:
+        meta.pop('base_snapshot_id')
+        source.write('run.json', meta)
+    original_pages = source.pages()
+    result = m.store_month(conn, '50110', '200401', 'REFRESH', '', **kw)
+    assert result['status'] == 'COMPLETED'
+    current = pointer(conn)
+    assert str(current) == result['run_id']
+    assert check_spool(conn, tmp_path)['journals'][0]['status'] == 'REPLAY_BLOCKED'
+    conn.rollback()
+    with pytest.raises(m.CollectionError, match='Journal base snapshot'):
+        m.store_month(conn, '50110', '200401', 'REFRESH', '', replay_run=journal.name, **kw)
+    assert pointer(conn) == current
+    assert original_pages == source.pages()
+
+
+def test_spool_monitor_recognizes_active_guard_and_incomplete_files(conn, tmp_path):
+    import uuid
+    from collectors.molit_monitor import check_spool
+    from collectors.molit_refresh import RefreshGuard
+    from collectors.molit_spool import Spool
+
+    tmp_path.chmod(0o700)
+    conn.execute('SELECT pg_advisory_lock(%s,%s)', RefreshGuard.LOCK_KEYS)
+    conn.commit()
+    journal = Spool(tmp_path, uuid.uuid4())
+    try:
+        assert check_spool(conn, tmp_path)['status'] == 'IN_PROGRESS'
+        journal.write('run.json', dict(run_id=journal.path.name, region='50110', month='200401'))
+        assert check_spool(conn, tmp_path)['journals'][0]['status'] == 'IN_PROGRESS'
+    finally:
+        conn.execute('SELECT pg_advisory_unlock(%s,%s)', RefreshGuard.LOCK_KEYS)
+        conn.commit()
+    assert check_spool(conn, tmp_path)['journals'][0]['status'] == 'INCOMPLETE'
+    conn.rollback()
+    result = m.store_month(conn, '50110', '200401', 'REFRESH', '', page_size=1,
+                           spool_root=tmp_path, session=Session(), sleep=lambda _: None)
+    (tmp_path / result['run_id'] / '.incomplete-retained').touch()
+    report = check_spool(conn, tmp_path)
+    incomplete = next(r for r in report['journals'] if r['run_id'] == result['run_id'])
+    assert report['status'] == 'RECOVERY_REQUIRED'
+    assert incomplete['status'] == 'INCOMPLETE_FILES' and incomplete['incomplete_files'] == 1

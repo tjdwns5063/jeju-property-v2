@@ -175,6 +175,7 @@ def test_database_failure_before_pointer_rolls_back(monkeypatch, tmp_path):
     kw=dict(spool_root=tmp_path, session=FixtureSession([item()]))
     class BrokenConnection:
         def __init__(self,c): self.c=c; self.info=c.info
+        def rollback(self): self.c.rollback()
         def transaction(self): return self.c.transaction()
         def execute(self,query,*args):
             if 'SET current_snapshot_id=' in query: return self.c.execute('SELECT 1/0')
