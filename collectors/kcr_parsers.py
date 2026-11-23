@@ -155,7 +155,7 @@ def _area_types(soup):
     return areas, complete
 
 
-def parse_kcr_complex_html(html, requested_apt_idx):
+def parse_kcr_complex_html(html, requested_apt_idx, *, restrict_id_to_header=False):
     soup = BeautifulSoup(html or "", "html.parser")
     heading = soup.select_one(".complex_infohead .complexname_info h1")
     if not heading:
@@ -169,7 +169,8 @@ def parse_kcr_complex_html(html, requested_apt_idx):
         raise ValueError("KCR complex name is empty")
 
     page_apt_idx = None
-    for field in soup.select("input[data-apt_idx], input[data-apt-idx], input#aptIdx, input[name='aptIdx']"):
+    id_scope = heading.find_parent(class_="complex_infohead") if restrict_id_to_header else soup
+    for field in id_scope.select("input[data-apt_idx], input[data-apt-idx], input#aptIdx, input[name='aptIdx']"):
         page_apt_idx = (field.get("data-apt_idx") or field.get("data-apt-idx") or field.get("value"))
         if page_apt_idx:
             break

@@ -24,3 +24,8 @@ button:disabled,select:disabled,input:disabled{opacity:.55;cursor:not-allowed}
 #molit-status{margin:10px 0;min-height:1.5em}
 
 .catalog-filters{display:grid;grid-template-columns:minmax(160px,1fr) minmax(180px,1fr);gap:12px}
+.legend-asking{color:#1c8065}
+.legend-transaction{color:#a34d19}
+.transaction-point{fill:#bf6328;stroke:#fff;stroke-width:1.4}
+.transaction-point:focus{stroke:#633214;stroke-width:2.5;outline:none}
+.transaction-point{cursor:pointer}

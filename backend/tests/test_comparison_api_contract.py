@@ -51,8 +51,7 @@ class FakeDB:
             rows = [{"region_code": "50110", "apt_seq": "50110-1"}] if self.mapped else []
         elif "FROM v2.transaction_eligible_sale" in sql:
             self.transaction_query_called = True
-            rows = [{"deal_amount_krw": 200}, {"deal_amount_krw": 200},
-                    {"deal_amount_krw": 200}]
+            rows = [{"contract_date": date(2026, 11, 11), "deal_amount_krw": 200}] * 3
         else:
             raise AssertionError(f"Unexpected SQL: {sql[:150]}")
         return FakeCursor(rows)
@@ -104,3 +103,41 @@ def test_unknown_kcr_and_bad_window(monkeypatch):
     client = TestClient(app)
     assert client.get('/api/v2/complexes/kcr/100/comparison?area_m2=84.9').status_code == 404
     assert client.get('/api/v2/complexes/kcr/100/comparison?area_m2=84.9&window_days=91').status_code == 422
+
+
+@pytest.mark.parametrize("scope_changed", [False, True])
+def test_graph_scope_and_unique_area_assignment(monkeypatch, scope_changed):
+    known = {
+        "apt_seq": "50110-1", "apt_name": "샘플단지", "umd_cd": "13700",
+        "land_cd": "1", "jibun": "100", "build_year": 2000, "road_nm": "",
+        "main": "", "sub": "", "dong": "", "exclu_use_ar": v2_prices.Decimal("84.9"),
+        "deal_amount_krw": 200, "contract_date": date(2026, 11, 11),
+    }
+    ambiguous = {**known, "exclu_use_ar": v2_prices.Decimal("85.15"), "deal_amount_krw": 999}
+    changed = {**known, "jibun": "101"}
+    signatures = frozenset(map(v2_prices.trade_signature, (known, ambiguous)))
+    monkeypatch.setattr(v2_prices, "graph_price_mapping", lambda: ("test", {"100": {"50110-1": signatures}}))
+
+    class GraphDB(FakeDB):
+        def execute(self, sql, params=None):
+            if "FROM v2.transaction_eligible_sale" in sql:
+                assert params[0] == ["50110-1"]
+                return FakeCursor([known] * 3 + [ambiguous] + ([changed] if scope_changed else []))
+            if "FROM v2.complex_area_type" in sql:
+                return FakeCursor([
+                    {"source_area_id": "area-1", "exclusive_area_m2": v2_prices.Decimal("84.9")},
+                    {"source_area_id": "area-2", "exclusive_area_m2": v2_prices.Decimal("85.5")},
+                ])
+            return super().execute(sql, params)
+
+    monkeypatch.setattr(v2_prices, "connection", lambda: fake_connection(GraphDB()))
+    response = TestClient(app).get('/api/v2/complexes/kcr/100/comparison?area_m2=84.9')
+    assert response.status_code == 200
+    doc = response.json()
+    assert doc["mapping"]["status"] == "GRAPH_LINKED"
+    assert doc["mapping"]["confirmed_source_keys"] == []
+    assert doc["status"] == ("GRAPH_SCOPE_REVIEW_REQUIRED" if scope_changed else "COMPARABLE")
+    assert doc["transactions"]["sample_count"] == (0 if scope_changed else 3)
+    assert doc["transaction_points"] == ([] if scope_changed else [
+        {"date": "2026-11-11", "amount_krw": "200", "sample_count": 3},
+    ])

@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException, Query
 
 from .db import connection
 from .domain.rules import KST, median_krw
-from .domain.asking import classify_run, select_area
+from .domain.asking import classify_run, classify_runs, select_area
 
 app = FastAPI(title="Jeju Property V2", version="0.1.0")
 
@@ -53,18 +53,26 @@ def coverage() -> dict:
 @app.get("/api/v2/complexes/kcr/{apt_idx}/asking-days")
 def asking_days(apt_idx: str, area_m2: Decimal = Query(gt=0),
                 days: int = Query(default=30, ge=1, le=366),
-                source_area_id: str | None = None) -> dict:
-    end_day = datetime.now(KST).date()
+                source_area_id: str | None = None,
+                as_of: date | None = None) -> dict:
+    end_day = as_of or datetime.now(KST).date()
     start_day = end_day - timedelta(days=days - 1)
     try:
         with connection() as conn:
             area_id = select_area(conn, apt_idx, area_m2, source_area_id)
             runs = conn.execute("SELECT day,run_id FROM v2.daily_complete_list_run WHERE day BETWEEN %s AND %s ORDER BY day", (start_day, end_day)).fetchall()
-            by_day = {}
-            for run in runs:
-                by_day[run['day']] = [r['price_amount_krw'] for r in classify_run(conn, run['run_id'], source_complex_id=apt_idx)
-                    if r['exclusion_reason'] is None and r['source_complex_id'] == apt_idx
-                    and area_id is not None and r['source_area_id'] == area_id]
+            # A query per day made long-window requests repeatedly scan payloads
+            # and parse the same HTML. Batch runs but preserve each day's scope.
+            by_day = {run['day']: [] for run in runs}
+            run_days = {run['run_id']: run['day'] for run in runs}
+            parsed_details = {}
+            if area_id is not None:
+                for start in range(0, len(runs), 14):
+                    batch_ids = [run['run_id'] for run in runs[start:start + 14]]
+                    for row in classify_runs(conn, batch_ids, source_complex_id=apt_idx,
+                                             parsed_details=parsed_details):
+                        if row['exclusion_reason'] is None and row['source_area_id'] == area_id:
+                            by_day[run_days[row['run_id']]].append(row['price_amount_krw'])
     except HTTPException:
         raise
     except Exception as exc:

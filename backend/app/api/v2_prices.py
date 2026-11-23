@@ -1,6 +1,6 @@
 """Minimal V2 read model: KCR complex -> area -> asking + verified MOLIT gap.
 
-No automatic identity matching, future-date interpolation, or source-content dedup.
+Price comparisons use explicit approvals or the released graph scope.
 All queries use the V2 read-only database connection.
 """
 
@@ -12,9 +12,10 @@ from decimal import Decimal
 from fastapi import APIRouter, HTTPException, Query
 
 from ..db import connection
+from ..domain.graph_price_mapping import graph_price_mapping, trade_signature
 from ..domain.price_response import POLICY_VERSION, compare_prices
 from ..domain.rules import AREA_TOLERANCE_M2, KST, transaction_window_bounds
-from ..domain.asking import classify_run, select_area
+from ..domain.asking import classify_run, classify_runs, select_area
 from collections import Counter, defaultdict
 
 router = APIRouter(prefix="/api/v2", tags=["v2-price-domain"])
@@ -49,7 +50,13 @@ def search_complexes(query: str = Query(default="", max_length=120),
     try:
         with connection() as conn:
             rows = conn.execute(sql, (query, query, query, limit, offset)).fetchall()
-        return {"items": [dict(row) for row in rows], "returned": len(rows)}
+        _, graph = graph_price_mapping()
+        items = []
+        for row in rows:
+            item = dict(row)
+            item["has_graph_mapping"] = item["kcr_apt_idx"] in graph
+            items.append(item)
+        return {"items": items, "returned": len(items)}
     except Exception as exc:
         _unavailable(exc)
 
@@ -103,13 +110,13 @@ def complex_comparison(
     as_of: date | None = None,
     source_area_id: str | None = None,
 ) -> dict:
-    """No automatic match. Gap only for CURRENT CONFIRMED MOLIT source keys.
+    """Use a current explicit approval or a released graph scope.
 
     Reference defaults to the most recent *complete LIST day*, not the server
     clock, so a historical snapshot is never presented as a new observation.
     """
-    if window_days not in (90, 180, 365):
-        raise HTTPException(status_code=422, detail="window_days must be 90, 180, or 365")
+    if window_days not in (30, 90, 180, 365):
+        raise HTTPException(status_code=422, detail="window_days must be 30, 90, 180, or 365")
     try:
         with connection() as conn:
             item = _complex(conn, apt_idx)
@@ -137,11 +144,14 @@ def complex_comparison(
                   AND match_status='CONFIRMED' AND valid_to IS NULL
                 ORDER BY scope_key, identifier_value
             """, (item["id"],)).fetchall()
+            graph_version, graph = graph_price_mapping()
+            graph_scope = graph.get(apt_idx, {}) if not mappings else {}
             transactions = []
+            scope_drift = False
             if run is not None and mappings:
                 start_day, _ = transaction_window_bounds(ref_day, window_days)
                 rows = conn.execute("""
-                    SELECT t.deal_amount_krw
+                    SELECT t.contract_date, t.deal_amount_krw
                     FROM v2.transaction_eligible_sale t
                     JOIN v2.complex_mapping m
                       ON m.provider='MOLIT' AND m.identifier_type='APT_SEQ'
@@ -151,14 +161,43 @@ def complex_comparison(
                       AND t.contract_date BETWEEN %s AND %s
                       AND abs(t.exclu_use_ar-%s)<=%s
                 """, (item["id"], start_day, ref_day, area_m2, AREA_TOLERANCE_M2)).fetchall()
-                transactions = [int(row["deal_amount_krw"]) for row in rows]
+                transactions = rows
+            elif run is not None and graph_scope and area_id is not None:
+                start_day, _ = transaction_window_bounds(ref_day, window_days)
+                rows = conn.execute("""
+                    SELECT apt_seq, apt_name, umd_cd, land_cd, jibun, build_year, contract_date,
+                           exclu_use_ar, road_nm, deal_amount_krw,
+                           source_item->>'roadNmBonbun' AS main,
+                           source_item->>'roadNmBubun' AS sub,
+                           source_item->>'aptDong' AS dong
+                    FROM v2.transaction_eligible_sale
+                    WHERE region_code='50110' AND apt_seq=ANY(%s)
+                      AND contract_date BETWEEN %s AND %s
+                """, (list(graph_scope), start_day, ref_day)).fetchall()
+                scope_drift = any(trade_signature(row) not in graph_scope[row["apt_seq"]] for row in rows)
+                if not scope_drift:
+                    areas = conn.execute("""
+                        SELECT source_area_id, exclusive_area_m2
+                        FROM v2.complex_area_type
+                        WHERE provider='KCR' AND source_complex_id=%s
+                          AND source_area_id IS NOT NULL AND exclusive_area_m2>0
+                          AND verification_basis='KCR_AREA_TYPE'
+                    """, (apt_idx,)).fetchall()
+                    for row in rows:
+                        hits = [a["source_area_id"] for a in areas
+                                if abs(a["exclusive_area_m2"] - row["exclu_use_ar"]) <= AREA_TOLERANCE_M2]
+                        if hits == [area_id]:
+                            transactions.append(row)
+
 
         result = compare_prices(
             has_complete_run=run is not None,
             asking=asking,
-            confirmed_mapping_count=len(mappings),
-            transactions=transactions,
+            confirmed_mapping_count=len(mappings) + len(graph_scope),
+            transactions=[int(row["deal_amount_krw"]) for row in transactions],
         )
+        if scope_drift:
+            result["status"] = "GRAPH_SCOPE_REVIEW_REQUIRED"
         start_day = (transaction_window_bounds(ref_day, window_days)[0]
                      if ref_day is not None else None)
         return {
@@ -173,10 +212,18 @@ def complex_comparison(
             "transaction_start_date": start_day.isoformat() if start_day is not None else None,
             "asking_run_id": run["run_id"] if run else None,
             "mapping": {
-                "status": "CONFIRMED" if mappings else "UNMAPPED",
+                "status": "CONFIRMED" if mappings else "GRAPH_LINKED" if graph_scope else "UNMAPPED",
+                "graph_version": graph_version if graph_scope else None,
+                "graph_source_keys": [{"region_code": "50110", "apt_seq": seq} for seq in graph_scope],
                 "confirmed_source_keys": [dict(row) for row in mappings],
             },
             **result,
+            "transaction_points": [
+                {"date": day.isoformat(), "amount_krw": str(amount), "sample_count": count}
+                for (day, amount), count in sorted(Counter(
+                    (row["contract_date"], int(row["deal_amount_krw"])) for row in transactions
+                ).items())
+            ],
             "note": "가격은 수집 시점의 호가와 과거 실거래의 중앙값입니다. 거래 체결일과 호가 관측일이 다르며, 미관측 날짜를 보간하지 않습니다.",
         }
     except HTTPException:
@@ -251,24 +298,36 @@ def data_quality() -> dict:
             result = dict(conn.execute(sql).fetchone())
             runs = conn.execute("SELECT day,run_id FROM v2.daily_complete_list_run ORDER BY day").fetchall()
             parsed_details = {}
-            classifications = [(run, classify_run(conn, run['run_id'], parsed_details=parsed_details))
-                               for run in runs]
-            reasons = Counter(r['exclusion_reason'] or 'INCLUDED' for _, rows in classifications for r in rows)
+            # Bounded batches avoid a separate set of payload queries for every
+            # run and avoid retaining all historical classification dictionaries.
+            reasons = Counter()
+            asking_days = []
+            today = datetime.now(KST).date()
+            availability = {}
+            for offset in range(0, len(runs), 3):
+                batch = runs[offset:offset + 3]
+                per_run = defaultdict(list)
+                batch_days = {r['run_id']: r['day'] for r in batch}
+                for row in classify_runs(conn, [r['run_id'] for r in batch],
+                                         parsed_details=parsed_details):
+                    per_run[row['run_id']].append(row)
+                    reasons[row['exclusion_reason'] or 'INCLUDED'] += 1
+                    age = (today - batch_days[row['run_id']]).days
+                    if 0 <= age < 180 and row['exclusion_reason'] is None:
+                        areas = availability.setdefault(row['source_complex_id'], {})
+                        # Most recent eligible date wins; never replace it with older data.
+                        old = areas.get(row['source_area_id'])
+                        if old is None or age < old:
+                            areas[row['source_area_id']] = age
+                for run in batch:
+                    rows = per_run.get(run['run_id'], [])
+                    asking_days.append({'date': run['day'].isoformat(), 'run_id': run['run_id'],
+                        'observation_count': len(rows),
+                        'included': sum(r['exclusion_reason'] is None for r in rows)})
             result['verified_daily_sale_memberships'] = reasons.get('INCLUDED', 0)
             result['asking_observation_count'] = sum(reasons.values())
             result['asking_decisions'] = dict(reasons)
-            result['asking_days'] = [{'date': run['day'].isoformat(), 'run_id': run['run_id'],
-                'observation_count': len(rows), 'included': sum(r['exclusion_reason'] is None for r in rows)}
-                for run, rows in classifications]
-            today = datetime.now(KST).date()
-            availability = {}
-            for run, rows in classifications:
-                age = (today - run['day']).days
-                if 0 <= age < 180:
-                    for row in rows:
-                        if row['exclusion_reason'] is None:
-                            areas = availability.setdefault(row['source_complex_id'], {})
-                            areas[row['source_area_id']] = age
+            result['asking_days'] = asking_days
             result['asking_area_age_days'] = availability
             result['asking_policy_version'] = 'kcr-asking-1b-2026-11'
             result['asking_evidence_note'] = '이관 payload 저장 시각은 개별 V1 상세 수집 시각이나 전체 변경 이력을 증명하지 않습니다.'

@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>제주시 단지 식별 · 관계 엔진 V2</title>
+<style>
+:root{font:16px/1.55 system-ui,sans-serif;color:#172e2c;background:#f2f5ef;--line:#c9d7cf;--ink:#172e2c;--teal:#147360;--paper:#fff;--muted:#4d6760}
+*{box-sizing:border-box}body{margin:0}header{background:#123c34;color:#fff;padding:28px max(18px,calc((100vw - 1360px)/2))}h1,h2,h3,p{margin:0}h1{font-size:clamp(1.5rem,4vw,2.5rem);letter-spacing:-.05em}header p{color:#c9e4d9}a{color:#075e4f}main{max-width:1392px;margin:auto;padding:16px}.stats,.layout,.baseline{display:grid;gap:12px}.stats{grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:16px}.layout{grid-template-columns:260px minmax(0,1fr);align-items:start}.baseline{grid-template-columns:repeat(3,minmax(0,1fr));margin:12px 0}.card{background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:14px}.stats strong{display:block;font-size:1.4rem}.muted,small,label{color:var(--muted)}input,select{font:inherit;color:inherit;background:white;border:1px solid #9cb4aa;border-radius:6px;padding:7px;width:100%}label{display:block;font-size:.84rem;margin-top:5px}nav{display:grid;gap:2px;max-height:64vh;overflow:auto;margin-top:7px}nav a{display:block;text-decoration:none;padding:5px 7px;border-radius:6px}nav a:hover,nav a[aria-current=true]{background:#dceee4}nav small{display:block}.tag{display:inline-block;background:#e3f1e7;border-radius:4px;padding:2px 7px;margin:3px 4px 3px 0;font-size:.82rem;overflow-wrap:anywhere}.tag.warn{background:#f6e9d8;color:#744518}.head{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.baseline div,.notes{background:#edf4ef;border-radius:7px;padding:8px;overflow-wrap:anywhere}.section{margin-top:14px}.scroll{overflow:auto;border:1px solid var(--line);border-radius:8px;margin-top:7px}.graph{display:grid;grid-template-columns:repeat(7,minmax(118px,1fr));gap:18px;padding:10px;position:relative;isolation:isolate;min-width:970px;background:#f6f9f5}.column{z-index:1;min-width:0}.column h4{font-size:.78rem;margin:0 0 5px;color:var(--muted)}.node{position:relative;display:block;width:100%;font:inherit;text-align:left;font-size:.75rem;margin-bottom:5px;padding:5px;background:#fff;border:1px solid #a1bdb0;border-radius:5px;color:var(--ink);overflow-wrap:anywhere}.node.highlight{background:#e0f1e5;border-color:#147360}.node.competitor{border-color:#be9363}.graph svg{position:absolute;inset:0;pointer-events:none;z-index:0}.observed,.inferred{display:inline-block;border-top:2px solid var(--teal);width:22px;vertical-align:middle;margin-right:4px}.inferred{border-top:2px dashed #925a2c;margin-left:9px}details{border-bottom:1px solid var(--line);padding:6px 0}summary{cursor:pointer;font-weight:650;overflow-wrap:anywhere}.unit-list{font: .78rem/1.6 ui-monospace,monospace;white-space:pre-wrap;overflow:auto;max-height:280px;background:#f3f6f3;margin:6px 0;padding:7px;overflow-wrap:anywhere}table{width:100%;border-collapse:collapse;font-size:.86rem}th,td{text-align:left;padding:6px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}footer{padding:12px 0;font-size:.85rem}button:focus-visible,a:focus-visible{outline:2px solid #006a56;outline-offset:2px}
+@media(max-width:730px){main{padding:10px}.layout{grid-template-columns:minmax(0,1fr)}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.card{padding:10px}nav{max-height:150px;grid-template-columns:1fr 1fr}.baseline{gap:5px;font-size:.8rem}}
+</style>
+</head>
+<body>
+<header><p>제주시 · 2026-11-22 보존 자료</p><h1>단지 식별 관계 엔진 V2</h1></header>
+<main>
+<section id="stats" class="stats" aria-label="판정 집계"></section>
+<div class="layout">
+<aside class="card">
+<label for="query">단지명·주소·원천 또는 공식 ID</label><input id="query" type="search">
+<label for="state">V2 판정</label><select id="state"><option value="">전체</option></select>
+<p id="list-count" class="muted" aria-live="polite"></p>
+<nav id="cases" aria-label="제주시 단지"></nav>
+</aside>
+<article id="detail" class="card"></article>
+</div>
+<footer><a href="report.md">실행 요약</a> · <a href="decisions.json">판정 JSON</a> · <a href="graph.jsonl.gz">감사 그래프</a> · <a href="independent-review.json">독립 검증 표본</a></footer>
+</main>
+<script type="application/json" id="dataset">/* DATA */</script>
+<script>
+"use strict";
+const data = JSON.parse(document.querySelector("#dataset").textContent);
+const $ = selector => document.querySelector(selector);
+const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const count = n => new Intl.NumberFormat("ko-KR").format(n ?? 0);
+const map = new Map(data.cases.map(r => [r.id,r]));
+const reason = code => data.reason_labels[code] || code;
+const state = code => data.state_labels[code] || ({CONFIRMED:"확정",FULL:"전체 확인",UNVERIFIED:"미확인",REVIEW_REQUIRED:"검토 필요",AMBIGUOUS:"경쟁 후보",INSUFFICIENT_DATA:"근거 부족"}[code] || code);
+const displaySet = {EXACT:"완전 일치",DISJOINT:"서로소",ROSTER_SUBSET:"공시 ⊂ 대장",REGISTER_SUBSET:"대장 ⊂ 공시",OVERLAP:"부분 겹침",EMPTY:"양쪽 비어 있음"};
+const tag = (label, warn=false) => '<span class="tag'+(warn?' warn':'')+'">'+esc(label)+'</span>';
+const raw = (label,value) => '<details><summary>'+esc(label)+'</summary><pre class="unit-list">'+esc(JSON.stringify(value,null,2))+'</pre></details>';
+const listing = (label,values) => '<details><summary>'+esc(label)+' '+count(values.length)+'건</summary><pre class="unit-list">'+esc(values.join("\n") || "없음")+'</pre></details>';
+const first = data.cases.find(r => data.summary.r5_gains.includes(r.id)) || data.cases[0];
+const officialName = c => c.basic["단지명_공시가격"] || c.basic["단지명_건축물대장"] || c.id;
+let active = first.id;
+for(const [key,label] of Object.entries(data.state_labels)) $("#state").add(new Option(label,key));
+$("#stats").innerHTML = [[data.summary.cohort,"제주시 코호트"],[data.summary.levels.v2.L1,"V2 L1 단일 정체성"],
+  [data.summary.levels.v2.L2,"V2 L2 전체 주거 범위"],[data.summary.new_1to1_vs_operations.length,"기존 REB 확정 연결 없는 후보"]]
+  .map(([value,label]) => '<div class="card"><strong>'+count(value)+'</strong><small>'+esc(label)+'</small></div>').join("");
+function updateList(){
+  const query = $("#query").value.trim().toLowerCase();
+  const filter = $("#state").value;
+  const rows = data.cases.filter(r => (!filter || r.v2.state===filter)
+    && [r.name,r.id,r.address,...r.candidates.map(c=>c.id)].join(" ").toLowerCase().includes(query));
+  $("#list-count").textContent = count(rows.length)+"개";
+  $("#cases").innerHTML = rows.map(r => '<a href="#'+esc(r.id)+'" aria-current="'+(r.id===active)+'">'+esc(r.name)+
+    '<small>'+esc(r.id)+' · '+esc(state(r.v2.state))+'</small></a>').join("");
+}
+function graph(r){
+  const cols = Array.from({length:7},()=>new Map());
+  const edges = [];
+  const node = (col,id,label,sub="",risk=false) => { cols[col].set(id,{id,label,sub,risk}); return id; };
+  const edge = (a,b,inferred=false) => edges.push({a,b,inferred});
+  const source = node(0,"KCR:"+r.id,r.name,r.id);
+  for(const peer of r.v2.competing_kcr_ids)
+    edge(source,node(0,"KCR:"+peer,map.get(peer)?.name || peer,peer,true),true);
+  for(const p of r.parcels) node(2,"PARCEL:"+p,p);
+  if(r.parcel) edge(source,"PARCEL:"+r.parcel,true);
+  for(const [id,recap] of Object.entries(r.recaps)){
+    node(3,"RECAP:"+id,recap.bldNm || id,id);
+    const parcel = [recap.sigunguCd,recap.bjdongCd,recap.platGbCd,recap.bun,recap.ji].join("-");
+    if(r.parcels.includes(parcel)) edge("RECAP:"+id,"PARCEL:"+parcel);
+  }
+  const useCounts = new Map();
+  for(const u of r.units){
+    if(!useCounts.has(u[1])) useCounts.set(u[1],0);
+    useCounts.set(u[1],useCounts.get(u[1])+1);
+  }
+  for(const [id,t] of Object.entries(r.titles)){
+    const title = node(4,"TITLE:"+id,t.dong || t.name || id,id);
+    edge(title,"PARCEL:"+t.parcel);
+    for(const p of t.attached) edge(title,"PARCEL:"+p);
+    if(t.parent){
+      if(!cols[3].has("RECAP:"+t.parent)) node(3,"RECAP:"+t.parent,t.parent,"원본 총괄 미확보",true);
+      edge(title,"RECAP:"+t.parent,!t.parent_verified);
+    }
+    if(useCounts.has(id)) edge(title,node(5,"UNITS:"+id,count(useCounts.get(id))+"건",Object.keys(t.counts).join(" · ")));
+  }
+  if(useCounts.has(null)) node(5,"UNITS:unlinked",count(useCounts.get(null))+"건","상위 표제부 미확보",true);
+  for(const c of r.candidates){
+    const official = node(1,"REB:"+c.id,officialName(c),c.id,!c.part);
+    edge(source,official,true);
+    if(c.parcel) edge(official,"PARCEL:"+c.parcel);
+    for(const [code,roster] of Object.entries(c.rosters)){
+      const rosterId = node(5,"PRICE:"+code,"공시 "+count(roster.rows)+"건",code);
+      edge(official,rosterId,true);
+      for(const title of roster.matched_title_ids) edge(rosterId,"UNITS:"+title,true);
+    }
+  }
+  for(const m of r.molit) edge(node(6,"MOLIT:"+m.id,m.names[0] || m.id,m.id),"PARCEL:"+m.parcel);
+  const headings = ["제주교차로","공식 단지 후보","법정동·지번","총괄표제부","표제부","전유부 집합","MOLIT 관측"];
+  const html = cols.map((nodes,i) => '<div class="column"><h4>'+headings[i]+'</h4>'+([...nodes.values()].map(n=>
+    '<button type="button" class="node'+(n.risk?' competitor':'')+'" data-node="'+esc(n.id)+'"><b>'+esc(n.label)+
+    '</b><br><small>'+esc(n.sub)+'</small></button>').join("") || '<small>미관측</small>')+'</div>').join("");
+  return {html,edges};
+}
+function draw(edges){
+  const target = $("#graph");
+  if(!target) return;
+  const svg = target.querySelector("svg"), bounds = target.getBoundingClientRect();
+  svg.setAttribute("width",bounds.width); svg.setAttribute("height",bounds.height);
+  const buttons = new Map([...target.querySelectorAll("button")].map(n=>[n.dataset.node,n.getBoundingClientRect()]));
+  svg.innerHTML = edges.map(({a,b,inferred})=>{
+    const left=buttons.get(a),right=buttons.get(b);
+    if(!left || !right) return "";
+    const x1=left.left+left.width/2-bounds.left, x2=right.left+right.width/2-bounds.left;
+    const y1=left.top+left.height/2-bounds.top, y2=right.top+right.height/2-bounds.top;
+    const mid=(x1+x2)/2;
+    return '<path d="M'+x1+' '+y1+' C'+mid+' '+y1+' '+mid+' '+y2+' '+x2+' '+y2+
+      '" fill="none" stroke="'+(inferred?"#9d6434":"#438777")+'" stroke-width="1.2"'+(inferred?' stroke-dasharray="4 4"':'')+'/>';
+  }).join("");
+}
+function candidateView(c){
+  return '<details data-section="REB:'+esc(c.id)+'"><summary>'+esc(officialName(c))+' · '+esc(c.id)+
+    ' · 분류 '+esc(c.basic["단지종류"])+'</summary><p>'+esc(c.parcel)+' · '+esc(c.basic["도로명주소"])+' · '+
+    esc(c.basic["세대수"])+'세대 / '+esc(c.basic["동수"])+'동</p><p>'+c.reasons.map(code=>tag(reason(code),true)).join("")+'</p>'+
+    Object.entries(c.rosters).map(([code,roster])=>'<details data-section="PRICE:'+esc(code)+'"><summary>공시 '+esc(code)+' · '+
+      esc(displaySet[roster.set.relation])+' · '+count(roster.set.common)+'개 공통 / '+count(roster.rows)+'행</summary>'+
+      listing("공시에만 존재",roster.set.roster_only)+listing("대장 주거 전유부에만 존재",roster.set.register_only)+
+      listing("전용면적·용도 대응 PK",roster.matched_ids)+listing("전용면적 차이",roster.area_errors)+listing("용도·연결 미검증",roster.use_errors)+
+      Object.entries(roster.by_title).map(([id,s])=>'<details><summary>'+esc(id)+' · '+esc(displaySet[s.relation])+' · '+count(s.common)+
+        '개 공통</summary>'+listing("공시 집합에만 존재",s.roster_only)+listing("이 표제부에만 존재",s.register_only)+'</details>').join("")+
+      '</details>').join("")+raw("REB 기본·동 행",c)+'</details>';
+}
+let currentEdges = [];
+function show(){
+  active = map.has(location.hash.slice(1)) ? location.hash.slice(1) : first.id;
+  const r = map.get(active), v = r.v2, g = graph(r);
+  $("#detail").innerHTML = '<div class="head"><h2>'+esc(r.name)+'</h2>'+tag(state(v.state),v.state!=="FULL_SCOPE")+
+    (v.relationship?tag(v.relationship):"")+'</div><p class="muted">'+esc(r.id)+' · '+esc(r.address)+'</p>'+
+    '<div class="baseline">'+[["확장 V1",r.v1,r.v1_official_id],["개선 R5",r.r5,r.r5_official_id]].map(([label,x,id])=>
+      '<div><b>'+label+'</b><br>L1 '+esc(state(x.L1.status))+' · L2 '+esc(state(x.L2.status))+
+      (id?'<br>'+esc(id):"")+'</div>').join("")+
+    '<div><b>관계 V2</b><br>정체성 '+esc(state(v.identity))+'<br>주거 범위 '+esc(state(v.residential_scope))+'</div></div>'+
+    '<div class="notes"><p>원천 '+esc(r.source_households??"미기재")+'세대 · '+esc(r.source_buildings??"미기재")+
+    '동 / 확인 주거 전유부 '+count(v.matched_residential_units)+'건</p><p>운영 REB '+esc(v.existing_reb.join(", ")||"연결 없음")+
+    ' · V2 고객 통계 제외</p>'+v.reasons.map(code=>tag(reason(code),v.state!=="FULL_SCOPE")).join("")+
+    (v.competing_kcr_ids.length?'<p>경쟁 원천 ID '+v.competing_kcr_ids.map(id=>'<a href="#'+esc(id)+'">'+esc(id)+'</a>').join(" · ")+'</p>':"")+
+    '</div><div class="section"><h3>관계 그래프</h3><small><i class="observed"></i>원본 관계 <i class="inferred"></i>추론 관계 · 공시와 대장 관리번호는 같은 증거 계통</small>'+
+    '<div class="scroll"><div class="graph" id="graph"><svg aria-hidden="true"></svg>'+g.html+'</div></div></div>'+
+    '<div class="section"><h3>공식 후보와 전유부 집합 비교</h3>'+(r.candidates.map(candidateView).join("")||'<p class="muted">공식 후보 미확보</p>')+'</div>'+
+    '<div class="section"><h3>건축물대장 전유부 '+count(r.units.length)+'건</h3><label for="unit-query">전유부 PK·표제부·용도</label>'+
+    '<input id="unit-query" type="search"><button type="button" id="show-units">상세 목록 보기</button><pre id="units" class="unit-list" hidden></pre></div>'+
+    '<div class="section"><h3>관측 원문 참조</h3>'+raw("총괄·표제부·건축물대장 참조",[r.recaps,r.titles,r.register_references])+
+    raw("국토교통부 거래 관측",r.molit)+'</div>';
+  currentEdges = g.edges;
+  draw(currentEdges);
+  updateList();
+  $("#query").setAttribute("aria-controls","cases");
+  const units=$("#units"), unitQuery=$("#unit-query");
+  function showUnits(){
+    units.hidden=false;
+    const q = unitQuery.value.trim().toLowerCase();
+    const hits=r.units.filter(u=>u.join(" ").toLowerCase().includes(q));
+    units.textContent = count(hits.length)+"건\n"+hits.map(u=>u.slice(0,4).map(v=>v??"—").join(" · ")).join("\n");
+  }
+  $("#show-units").onclick=showUnits;
+  unitQuery.oninput=showUnits;
+  $("#graph").onclick=event=>{
+    const button=event.target.closest("[data-node]");
+    if(!button) return;
+    $("#graph").querySelectorAll("button").forEach(b=>b.classList.toggle("highlight",b===button));
+    const id=button.dataset.node;
+    if(id.startsWith("UNITS:")){
+      unitQuery.value=id==="UNITS:unlinked"?"":id.slice(6);
+      showUnits();
+    }
+    for(const d of document.querySelectorAll("[data-section]")) if(d.dataset.section===id){
+      d.open=true;
+      if(d.parentElement.tagName==="DETAILS") d.parentElement.open=true;
+      d.scrollIntoView({block:"nearest"});
+    }
+  };
+}
+$("#query").addEventListener("input",updateList);
+$("#state").addEventListener("change",updateList);
+window.addEventListener("hashchange",show);
+window.addEventListener("resize",()=>draw(currentEdges));
+show();
+</script>
+</body>
+</html>

@@ -9,6 +9,21 @@ from .rules import (SourceEvidence, asking_exclusion_reason,
 def classify_run(conn, run_id: int, *, source_complex_id: str | None = None,
                  listing_ids: list[int] | None = None,
                  parsed_details: dict | None = None) -> list[dict]:
+    """Compatibility wrapper: preserve exact existing policy for one run."""
+    return classify_runs(conn, [run_id], source_complex_id=source_complex_id,
+                         listing_ids=listing_ids, parsed_details=parsed_details)
+
+
+def classify_runs(conn, run_ids: list[int], *, source_complex_id: str | None = None,
+                  listing_ids: list[int] | None = None,
+                  parsed_details: dict | None = None) -> list[dict]:
+    """Classify several completed runs with three bulk queries, not three per run.
+
+    Only batching changes; source/time/area eligibility is still checked per
+    observation. Callers should limit batch size to bound HTML memory usage.
+    """
+    if not run_ids or listing_ids == []:
+        return []
     # A row per observation: independent arrays avoid multiplying observations
     # when a listing has multiple retained payloads.
     rows = conn.execute("""
@@ -29,11 +44,11 @@ def classify_run(conn, run_id: int, *, source_complex_id: str | None = None,
         (r.scope_json->'duplicate_audit'->>'conflicting_offer_count') IS NOT NULL AS duplicate_audited,
         COALESCE((r.scope_json->'duplicate_audit'->>'conflicting_offer_count')::int, 0) <> 0 AS duplicate_conflict
       FROM v2.listing_observation o JOIN v2.listing l ON l.id=o.listing_id
-      JOIN v2.crawl_run r ON r.id=o.run_id WHERE o.run_id=%s
+      JOIN v2.crawl_run r ON r.id=o.run_id WHERE o.run_id=ANY(%s::bigint[])
         AND (%s::text IS NULL OR o.source_complex_id=%s)
         AND (%s::bigint[] IS NULL OR o.listing_id=ANY(%s::bigint[]))
-      ORDER BY o.listing_id
-    """, (run_id, source_complex_id, source_complex_id, listing_ids, listing_ids)).fetchall()
+      ORDER BY o.run_id, o.listing_id
+    """, (run_ids, source_complex_id, source_complex_id, listing_ids, listing_ids)).fetchall()
     if not rows:
         return []
     # Without an observed ID and time no payload can be accepted or conflict.

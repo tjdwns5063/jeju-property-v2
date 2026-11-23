@@ -1,15 +1,20 @@
 const $ = id => document.getElementById(id);
-const state = {region: '', complex: null, areas: [], days: 30, request: 0, dayRequest: 0};
+const state = {region: '', complex: null, areas: [], days: 90, request: 0, dayRequest: 0};
 const number = value => Number(value).toLocaleString('ko-KR');
 const money = value => value == null ? '—' : `${number(value)}원`;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(path) {
+  const start = performance.now();
   const response = await fetch('/api/v2' + path);
   const data = await response.json().catch(() => null);
+  const elapsed = Math.round(performance.now() - start);
+  if (elapsed >= 1000) console.info(`[제주 부동산] API ${path.split('?')[0]}: ${elapsed}ms`);
   if (!response.ok) { const error = new Error('API 요청 실패 (' + response.status + ')'); error.status = response.status; error.detail = data?.detail; throw error; }
   return data;
 }
+let chartData;
 function clearAnalysis(message) {
+  chartData = null;
   $('chart').className = 'chart empty'; $('chart').textContent = message;
   $('coverage-summary').textContent = '';
   $('day-detail').textContent = '그래프의 점을 선택하세요.'; $('comparison').textContent = message; $('price-summary').textContent = message;
@@ -70,6 +75,17 @@ async function loadCatalog() {
     if (!availability?.asking_area_age_days) throw new Error('호가 데이터 상태를 확인할 수 없습니다. 다시 불러오세요.');
     askingAvailability = availability.asking_area_age_days;
     renderCatalog();
+    const target = new URLSearchParams(location.search);
+    const complex = catalog.find(item => item.kcr_apt_idx === target.get('complex'));
+    if (complex && hasAskingData(complex)) {
+      await selectComplex(complex);
+      const index = state.areas.findIndex(area => area.source_area_id === target.get('area'));
+      if (state.complex === complex && index >= 0 && hasAskingData(complex, state.areas[index].source_area_id)) {
+        $('area').value = String(index);
+        loadAnalysis();
+      }
+      renderCatalog();
+    }
     loadQuality();
   } catch (error) {
     $('region-message').textContent = error.message;
@@ -103,7 +119,7 @@ async function selectComplex(complex) {
     if (state.complex !== complex) return;
     state.areas = data.items;
     renderAreaOptions();
-    $('comparison').textContent = complex.has_molit_mapping ? '실거래 확정 연결 · 면적형을 선택하세요.' : '실거래 단지 연결 검증 필요';
+    $('comparison').textContent = complex.has_molit_mapping ? '실거래 확정 연결 · 면적형을 선택하세요.' : complex.has_graph_mapping ? '그래프 연결 · 면적형을 선택하세요.' : '실거래 단지 연결 검증 필요';
   } catch (error) { if (state.complex === complex) $('area-message').textContent = error.message; }
 }
 function renderAreaOptions() {
@@ -137,9 +153,15 @@ async function loadAnalysis() {
   const params = `area_m2=${encodeURIComponent(area.exclusive_area_m2)}&source_area_id=${encodeURIComponent(area.source_area_id)}`;
   clearAnalysis('분석 데이터를 불러오는 중…');
   try {
-    const [daily, comparison] = await Promise.all([api(`/complexes/kcr/${encodeURIComponent(complex.kcr_apt_idx)}/asking-days?${params}&days=${state.days}`), api(`/complexes/kcr/${encodeURIComponent(complex.kcr_apt_idx)}/comparison?${params}&window_days=90`)]);
+    const base = `/complexes/kcr/${encodeURIComponent(complex.kcr_apt_idx)}`;
+    const days = state.days;
+    const comparison = await api(`${base}/comparison?${params}&window_days=${days}`);
     if (request !== state.request) return;
-    renderDays(daily.days); renderComparison(comparison);
+    const asOf = comparison.reference_date ? `&as_of=${encodeURIComponent(comparison.reference_date)}` : '';
+    const daily = await api(`${base}/asking-days?${params}&days=${days}${asOf}`);
+    if (request !== state.request) return;
+    renderDays(daily.days, comparison.transaction_points ?? []);
+    renderComparison(comparison);
   } catch (error) {
     if (request !== state.request) return;
     if (error.status === 409 && error.detail?.reason === 'AMBIGUOUS_AREA_TYPE') {
@@ -148,43 +170,121 @@ async function loadAnalysis() {
     } else clearAnalysis(error.message);
   }
 }
-function renderDays(days) {
-  const values = days.filter(d => d.median_krw != null).map(d => Number(d.median_krw));
-  const collected = days.filter(day => day.observed).length;
-  $('coverage-summary').textContent = `조회 ${days.length}일 · 가격 있음 ${values.length}일 · 수집 완료·포함 0건 ${collected - values.length}일 · 수집 없음 ${days.length - collected}일`;
-  if (!values.length && !collected) {
+window.addEventListener('resize', () => {
+  if (chartData) renderDays(...chartData);
+});
+// 계약일과 호가 관측일은 각각의 날짜를 사용한다. 결측일을 가격 0으로 채우지 않는다.
+function chartDate(value) {
+  const date = String(value ?? '').slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null;
+}
+function validChartPrice(value) {
+  return value != null && value !== '' && Number.isFinite(Number(value)) && Number(value) > 0;
+}
+function renderDays(days, transactions) {
+  chartData = [days, transactions];
+  const datedDays = days.filter(day => chartDate(day.date));
+  const start = chartDate(datedDays[0]?.date);
+  const end = chartDate(datedDays.at(-1)?.date);
+  if (!start || !end) {
     $('chart').className = 'chart empty';
-    $('chart').textContent = '이 기간에 완료된 목록 수집이 없습니다.';
+    $('chart').textContent = '표시할 날짜 자료가 없습니다.';
+    $('coverage-summary').textContent = '';
     return;
   }
-  const min = values.length ? Math.min(...values) : 0, max = values.length ? Math.max(...values) : 0, pad = Math.max((max-min)*.15, max*.02, 1), low = min-pad, high = max+pad;
-  const x = i => 62 + i * 810 / Math.max(days.length-1, 1), y = v => 190 - (v-low)/(high-low)*150;
-  let paths = '', segment = [];
-  const flush = () => { if (segment.length > 1) paths += `<polyline points="${segment.join(' ')}" fill="none" stroke="#1c8065" stroke-width="3"/>`; segment = []; };
-  days.forEach((d,i) => { if (d.median_krw == null) flush(); else segment.push(`${x(i)},${y(Number(d.median_krw))}`); }); flush();
-  const dots = days.map((d,i) => d.median_krw == null ? '' : `<circle class="day-point" data-index="${i}" tabindex="0" role="button" aria-label="${esc(d.date)} 중앙값 ${money(d.median_krw)}, ${d.sample_size}건" cx="${x(i)}" cy="${y(Number(d.median_krw))}" r="5" fill="#1c8065"><title>${esc(d.date)} · ${money(d.median_krw)} · ${d.sample_size}건</title></circle>`).join('');
-  const maxSamples = Math.max(1, ...days.map(day => day.sample_size));
-  const barWidth = Math.min(12, 650 / days.length);
-  const samples = days.map((day, i) => {
-    if (!day.observed) return '';
-    const height = day.sample_size / maxSamples * 26;
-    const mark = day.sample_size
-      ? `<rect class="sample-bar" x="${x(i) - barWidth / 2}" y="${233 - height}" width="${barWidth}" height="${height}"`
-      : `<circle cx="${x(i)}" cy="231" r="2" fill="none" stroke="#59756b"`;
-    return `${mark}><title>${esc(day.date)} · ${day.sample_size}건</title></${day.sample_size ? 'rect' : 'circle'}>`;
+
+  const askingDays = datedDays.filter(day => validChartPrice(day.median_krw));
+  // API가 계약일에 시각을 붙여 보내더라도 날짜를 정규화해 표시한다.
+  const visibleTrades = (Array.isArray(transactions) ? transactions : [])
+    .filter(trade => {
+      const date = chartDate(trade.date);
+      return date && date >= start && date <= end && validChartPrice(trade.amount_krw);
+    })
+    .map(trade => ({...trade, chart_date: chartDate(trade.date)}))
+    .sort((a, b) => a.chart_date.localeCompare(b.chart_date));
+  const values = [...askingDays.map(day => Number(day.median_krw)),
+    ...visibleTrades.map(trade => Number(trade.amount_krw))];
+  const collected = datedDays.filter(day => day.observed).length;
+  const tradeCount = visibleTrades.reduce((sum, trade) => sum + (Number(trade.sample_count) || 1), 0);
+  $('coverage-summary').textContent = `조회 ${datedDays.length}일 · 호가 ${askingDays.length}일 · 수집 완료·포함 0건 ${Math.max(0, collected - askingDays.length)}일 · 수집 없음 ${datedDays.length - collected}일 · 실거래 ${number(tradeCount)}건`;
+
+  if (!values.length) {
+    $('chart').className = 'chart empty';
+    $('chart').textContent = '선택한 기간에 표시할 호가·실거래 가격이 없습니다.';
+    return;
+  }
+
+  const min = Math.min(...values), max = Math.max(...values);
+  const pad = Math.max((max - min) * .15, max * .02, 1);
+  const low = min - pad, high = max + pad;
+  const width = Math.max(230, $('chart').clientWidth);
+  const left = 62, right = width - 18;
+  // UTC 기준으로 일수 차이를 계산해 호가 수집 누락일과 실거래 계약일을 같은 시간축에 배치한다.
+  const dateMs = date => Date.parse(`${date}T00:00:00Z`);
+  const startMs = dateMs(start), duration = Math.max(dateMs(end) - startMs, 1);
+  const x = date => left + (dateMs(date) - startMs) / duration * (right - left);
+  const y = value => 190 - (Number(value) - low) / (high - low) * 150;
+
+  // 호가 선은 관측일이 연속된 구간만 연결한다.
+  let askingPaths = '', segment = [];
+  const flush = () => {
+    if (segment.length > 1) askingPaths += `<polyline points="${segment.join(' ')}" fill="none" stroke="#1c8065" stroke-width="3"/>`;
+    segment = [];
+  };
+  datedDays.forEach(day => {
+    if (!validChartPrice(day.median_krw)) flush();
+    else segment.push(`${x(chartDate(day.date))},${y(day.median_krw)}`);
+  });
+  flush();
+  const askingDots = datedDays.map((day, i) => !validChartPrice(day.median_krw) ? '' :
+    `<circle class="day-point" data-index="${i}" tabindex="0" role="button" aria-label="${esc(day.date)} 호가 중앙값 ${money(day.median_krw)}, ${number(day.sample_size)}건" cx="${x(chartDate(day.date))}" cy="${y(day.median_krw)}" r="4.5" fill="#1c8065"><title>${esc(day.date)} 호가 중앙값 · ${money(day.median_krw)} · ${number(day.sample_size)}건</title></circle>`).join('');
+
+  // 실거래는 호가 수집 여부와 관계없이 계약일에 각각 표시한다. 점을 선으로 이어 시세가 연속된 듯 보이지 않게 한다.
+  const tradeDots = visibleTrades.map(trade => {
+    const cx = x(trade.chart_date), cy = y(trade.amount_krw);
+    const label = `${trade.chart_date} 실거래 ${money(trade.amount_krw)} · ${number(trade.sample_count ?? 1)}건`;
+    return `<path class="transaction-point" fill="#dc7047" stroke="#fff" stroke-width="1.5" tabindex="0" role="button" aria-label="${esc(label)}" d="M ${cx} ${cy-7} l 7 7 -7 7 -7 -7 Z"><title>${esc(label)}</title></path>`;
   }).join('');
-  $('chart').className = 'chart'; $('chart').innerHTML = `<svg viewBox="0 0 900 265" preserveAspectRatio="none" role="group" aria-label="일별 호가 중앙값 그래프"><line x1="62" y1="190" x2="872" y2="190" stroke="#cbdcd4"/>${values.length ? `<text x="5" y="42" font-size="12" fill="#617770">${number(Math.round(high/10000))}만</text><text x="5" y="190" font-size="12" fill="#617770">${number(Math.round(low/10000))}만</text>` : ''}${paths}${dots}<text x="5" y="229" font-size="12" fill="#617770">표본 수</text>${samples}<text x="62" y="255" font-size="12" fill="#617770">${esc(days[0].date)}</text><text x="872" y="255" text-anchor="end" font-size="12" fill="#617770">${esc(days.at(-1).date)}</text></svg>`;
+  const maxSamples = Math.max(1, ...datedDays.map(day => Number(day.sample_size) || 0));
+  const barWidth = Math.min(12, 650 / datedDays.length);
+  const samples = datedDays.map(day => {
+    if (!day.observed) return '';
+    const cx = x(chartDate(day.date));
+    const count = Number(day.sample_size) || 0;
+    const height = count / maxSamples * 26;
+    return count
+      ? `<rect class="sample-bar" x="${cx - barWidth / 2}" y="${233 - height}" width="${barWidth}" height="${height}"><title>${esc(day.date)} · ${count}건</title></rect>`
+      : `<circle cx="${cx}" cy="231" r="2" fill="none" stroke="#59756b"><title>${esc(day.date)} · 0건</title></circle>`;
+  }).join('');
+  const legend = `<div class="chart-legend" style="display:flex;gap:18px;flex-wrap:wrap;margin:0 0 6px;font-size:13px;align-items:center">` +
+    `<span><span aria-hidden="true" style="color:#1c8065;font-weight:900">● ━</span> 호가 중앙값 (수집일)</span>` +
+    `<span><span aria-hidden="true" style="color:#dc7047;font-weight:900">◆</span> 실거래가 (계약일)</span></div>`;
+  const notice = !visibleTrades.length
+    ? `<p class="muted" style="margin:4px 0 0">이 기간에 그래프에 연결된 실거래 자료가 없습니다. 실거래 연결 상태를 확인하세요.</p>`
+    : '';
+  $('chart').className = 'chart';
+  $('chart').innerHTML = `${legend}<svg viewBox="0 0 ${width} 265" preserveAspectRatio="none" role="group" aria-label="날짜별 호가 중앙값(초록색 원)과 계약일별 실거래가(주황색 마름모) 비교"><line x1="62" y1="190" x2="${right}" y2="190" stroke="#cbdcd4"/><text x="5" y="42" font-size="12" fill="#617770">${number(Math.round(high / 10000))}만</text><text x="5" y="190" font-size="12" fill="#617770">${number(Math.round(low / 10000))}만</text>${askingPaths}${askingDots}${tradeDots}<text x="5" y="229" font-size="12" fill="#617770">표본 수</text>${samples}<text x="62" y="255" font-size="12" fill="#617770">${esc(start)}</text><text x="${right}" y="255" text-anchor="end" font-size="12" fill="#617770">${esc(end)}</text></svg>${notice}`;
+  $('chart').querySelectorAll('.transaction-point').forEach(point => {
+    point.onclick = () => {
+      ++state.dayRequest;
+      $('day-detail').textContent = point.getAttribute('aria-label');
+    };
+    point.onkeydown = event => {
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); point.onclick(); }
+    };
+  });
   $('chart').querySelectorAll('.day-point').forEach(point => {
     point.onclick = () => {
       $('chart').querySelectorAll('.day-point').forEach(marker => {
         marker.classList.toggle('is-selected', marker === point);
         marker.setAttribute('aria-pressed', String(marker === point));
       });
-      return showDay(days[Number(point.dataset.index)]);
+      return showDay(datedDays[Number(point.dataset.index)]);
     };
     point.onkeydown = event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); point.onclick(); } };
   });
 }
+
 async function showDay(day) {
   const request = state.request, area = state.areas[Number($('area').value)];
   const params = `day=${encodeURIComponent(day.date)}&area_m2=${encodeURIComponent(area.exclusive_area_m2)}&source_area_id=${encodeURIComponent(area.source_area_id)}`;
@@ -216,8 +316,19 @@ async function showDay(day) {
 }
 function renderComparison(data) {
   $('price-summary').innerHTML = `<p>최근 정상 수집일 ${esc(data.reference_date || '없음')}</p><strong>${money(data.asking.median_krw)}</strong><p>통계 포함 ${number(data.asking.sample_count)}건</p>`;
-  if (data.mapping.status !== 'CONFIRMED') { $('comparison').innerHTML = '<strong>실거래 단지 연결 검증 필요</strong><p><a href="#molit-panel">국토교통부 실거래 별도 조회</a></p>'; return; }
-  $('comparison').innerHTML = `<strong>실거래 확정 연결</strong><p>기준일 ${esc(data.reference_date || '없음')} · 거래 기간 ${data.transaction_window_days}일 · 전용면적 ±${esc(data.area_tolerance_m2)}㎡</p><p>호가 ${money(data.asking.median_krw)} (${number(data.asking.sample_count)}건) · 실거래 ${money(data.transactions.median_krw)} (${number(data.transactions.sample_count)}건)</p><p>괴리율: ${data.gap_percent == null ? '표시할 자료 부족' : esc(data.gap_percent) + '%'}</p><p class="muted">상태: ${esc(data.status)}</p>`;
+  if (!['CONFIRMED', 'GRAPH_LINKED'].includes(data.mapping.status)) { $('comparison').innerHTML = '<strong>실거래 단지 연결 검증 필요</strong><p><a href="#molit-panel">국토교통부 실거래 별도 조회</a></p>'; return; }
+  const graph = data.mapping.status === 'GRAPH_LINKED';
+  const description = graph ? '그래프 기반 실거래 연결' : '실거래 확정 연결';
+  const sources = graph ? '<p class="muted">실거래 ID ' + data.mapping.graph_source_keys.map(key => esc(key.apt_seq)).join(', ') + '</p>' : '';
+  const status = {
+    COMPARABLE: '가격 비교 가능',
+    NO_COMPLETE_LIST_RUN_ON_DATE: '기준일 수집 자료 없음',
+    NO_VERIFIED_ASKING: '검증된 호가 없음',
+    INSUFFICIENT_ASKING_SAMPLES: '호가 3건 미만',
+    INSUFFICIENT_TRANSACTION_SAMPLES: '실거래 3건 미만',
+    GRAPH_SCOPE_REVIEW_REQUIRED: '거래 범위 재검토 필요'
+  }[data.status] || data.status;
+  $('comparison').innerHTML = `<strong>${description}</strong>${sources}<p>기준일 ${esc(data.reference_date || '없음')} · 거래 기간 ${data.transaction_window_days}일 · 전용면적 ±${esc(data.area_tolerance_m2)}㎡</p><p>호가 ${money(data.asking.median_krw)} (${number(data.asking.sample_count)}건) · 실거래 ${money(data.transactions.median_krw)} (${number(data.transactions.sample_count)}건)</p><p>괴리율: ${data.gap_percent == null ? '표시할 자료 부족' : Number(data.gap_percent).toLocaleString('ko-KR', {maximumFractionDigits: 1}) + '%'}</p><p class="muted">${esc(status)}</p>`;
 }
 async function loadQuality() { try { const q = await api('/data-quality'); $('last-day').textContent = `마지막 정상 수집일 ${q.latest_complete_list_day || '없음'}`; $('quality').innerHTML = `<strong>전체 완료 수집일 관측 품질</strong><p>전체 관측 ${number(q.asking_observation_count)}건 중 통계 포함 ${number(q.asking_decisions.INCLUDED || 0)}건 · 완료 수집일 ${number(q.observed_days)}일</p><p>출처 미확인 ${number(q.asking_decisions.SOURCE_UNVERIFIED || 0)}건 · 면적형 미검증 ${number(q.asking_decisions.AREA_UNVERIFIED || 0)}건</p><p>확정 실거래 원천 키 ${number(q.confirmed_molit_source_keys)}개</p>`; return q; } catch (error) { $('quality').textContent = error.message; $('last-day').textContent = '마지막 정상 수집일 확인 실패'; return {}; } }
 

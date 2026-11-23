@@ -1,3 +1,4 @@
+
 services:
   db:
     image: postgres:16
@@ -39,6 +40,15 @@ services:
     depends_on:
       db:
         condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5174:80"
+    depends_on:
+      - api
 
 volumes:
   jeju_v2_pgdata:
