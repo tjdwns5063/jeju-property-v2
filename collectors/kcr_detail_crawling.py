@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 import requests
 from bs4 import BeautifulSoup
 
-from .kcr_parsers import PARSER_VERSION, parse_kcr_detail_metadata
+from .kcr_parsers import PARSER_VERSION, parse_kcr_detail_metadata, parse_listing_match_fields
 from .v2_store import (db_connect, require_write_permission, store_payload,
                        touch_detail_state)
 
@@ -99,6 +99,8 @@ def apply_detail(offer_id,result):
       'NETWORK_ERROR':now+timedelta(hours=3),
     }[status]
     metadata=result.get('metadata') or {}
+    match_fields = (parse_listing_match_fields(result['html'])
+                    if status in ('FETCHED_WITH_COMPLEX', 'FETCHED_WITHOUT_COMPLEX') else {})
     with db_connect() as conn:
         l=conn.execute("""SELECT id,source_complex_id,source_area_id FROM v2.listing
                             WHERE provider='KCR' AND source_offer_id=%s FOR UPDATE""",(offer_id,)).fetchone()
@@ -112,6 +114,7 @@ def apply_detail(offer_id,result):
                           'kcr_area_id':metadata.get('kcr_area_id'),
                           'identity_evidence':metadata.get('complex_id_evidence') or [],
                           'identity_conflict':metadata.get('complex_id_conflict',False),
+                          'listing_match_fields':match_fields,
                           'detail_fetch_status':status},
                 source_uri=f'{DETAIL_HOST}/offer/{offer_id}',fetched_at=now,
             )

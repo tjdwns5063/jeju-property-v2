@@ -1,7 +1,8 @@
 import json
 import re
+import unicodedata
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, SoupStrainer
 
 
 def _text(node):
@@ -340,6 +341,7 @@ def parse_listing_card(item, areaid2):
         'raw_id': f'KCR_{offer_id}',
         'area_id': str(areaid2),
         'raw_title': title or None,
+        'normalized_complex_name': listing_complex_name(title),
         'source_title_text': title_source,
         'promotion_badges': promotions,
         'raw_price': _text(price_node),
@@ -368,3 +370,35 @@ def parse_kcr_detail_metadata(html, fallback_offer_idx=None):
     metadata['complex_id_evidence'] = evidence
     metadata['complex_id_conflict'] = conflict
     return metadata
+
+
+LISTING_MATCH_FIELDS = frozenset(
+    {"소재지", "도로명주소", "지번주소", "해당동", "전용면적", "아파트명", "단지명"}
+)
+_OFFER_BADGE = re.compile(r"^(?:그린매물|M우대|우대매물)\s+", re.IGNORECASE)
+_OFFER_BUILDING = r"(?:제?\s*(?:[0-9*]{1,5}|[A-Za-z가-힣])\s*동(?:동)?|단일동|본동)"
+_OFFER_BUILDING_SUFFIX = re.compile(rf"(?:\s+{_OFFER_BUILDING}|\s*\({_OFFER_BUILDING}\))$")
+
+
+def listing_complex_name(title):
+    """Normalize the advertised name while retaining phase and block numbers."""
+    value = " ".join(unicodedata.normalize("NFKC", title or "").split())
+    value = _OFFER_BADGE.sub("", value)
+    value = _OFFER_BUILDING_SUFFIX.sub("", value).strip()
+    value = re.sub(r"(?i)e\s*[-‐–—]?\s*편한\s*세상", "이편한세상", value)
+    value = re.sub(r"(?i)s\s*[-‐–—]?\s*클래스", "에스클래스", value)
+    return value or None
+
+
+def parse_listing_match_fields(html):
+    """Read labeled fields for public-complex matching from a listing detail."""
+    fields = {}
+    soup = BeautifulSoup(html or "", "html.parser", parse_only=SoupStrainer(["dt", "dd"]))
+    for term in soup.find_all("dt"):
+        label = _text(term)
+        value = term.find_next_sibling()
+        if label in LISTING_MATCH_FIELDS and value and value.name == "dd":
+            text = " ".join(unicodedata.normalize("NFKC", _text(value) or "").split())
+            if text:
+                fields.setdefault(label, set()).add(text)
+    return {label: sorted(values) for label, values in sorted(fields.items())}

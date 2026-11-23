@@ -100,6 +100,7 @@ def insert_list_item(conn, run_id, item, fetched_at):
     payload = {
         'kcr_offer_idx': offer, 'raw_title': item.get('raw_title'),
         'source_title_text': item.get('source_title_text'),
+        'normalized_complex_name': item.get('normalized_complex_name'),
         'promotion_badges': item.get('promotion_badges') or [],
         'raw_price': item.get('raw_price'), 'raw_area': item.get('raw_area'),
         'raw_floor': item.get('raw_floor'), 'raw_html': item['raw_html'],
@@ -131,9 +132,6 @@ def insert_list_item(conn, run_id, item, fetched_at):
     # The actual listing page has no area-type ID in many cases. Never treat
     # strings like '108/84㎡' as VERIFIED exclusive area.
     area_id = item.get('kcr_area_id') or row['source_area_id']
-    if complex_id and re.fullmatch(r'\d{3}',item['area_id']):
-        conn.execute("""INSERT INTO v2.complex_area_scope(source_complex_id,source_areaid,source_areaid2)
-             VALUES(%s,'001503',%s) ON CONFLICT DO NOTHING""",(complex_id,item['area_id']))
     exclusive, area_status = _resolve_area(conn, complex_id, area_id)
     price, status, price_provenance = parse_sale_price_krw(item.get('raw_price'), item.get('trade_type'))
     conn.execute(
