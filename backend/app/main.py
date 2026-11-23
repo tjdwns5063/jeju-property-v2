@@ -115,6 +115,8 @@ def asking_listings(apt_idx: str, day: date, area_m2: Decimal = Query(gt=0),
 # Phase 2 read model. Routes are independent from the collector adapters.
 from .api.v2_prices import router as v2_price_router
 app.include_router(v2_price_router)
+from .api.v2_official import router as v2_official_router
+app.include_router(v2_official_router)
 from .api.v2_molit import router as v2_molit_router
 app.include_router(v2_molit_router)
 

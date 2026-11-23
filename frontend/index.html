@@ -5,12 +5,13 @@
   <div><label for="region">읍·면·동</label><select id="region" disabled><option value="">전체 지역</option></select></div>
   <div><label for="query">단지명 또는 주소</label><input id="query" type="search" placeholder="목록에서 검색" autocomplete="off" disabled></div>
 </div>
+<p><strong id="catalog-basis"></strong> · <a id="basis-kcr" href="?basis=kcr" hidden>제주교차로 단지 보기</a><a id="basis-official" href="?" hidden>공적 단지 보기</a></p>
 <p id="region-message" class="muted" role="status">단지 목록을 불러오는 중…</p>
 <button id="catalog-retry" type="button" hidden>다시 불러오기</button>
-<div id="results" class="results" aria-label="단지 목록"></div></div><div id="selection" hidden><h3 id="complex-name"></h3><p id="complex-address"></p><label for="area">원천 면적형</label><select id="area"></select><p id="area-message" class="muted"></p></div></div></details></section>
+<div id="results" class="results" aria-label="단지 목록"></div></div><div id="selection" hidden><h3 id="complex-name"></h3><p id="complex-address"></p><label id="area-label" for="area">면적</label><select id="area"></select><p id="area-message" class="muted"></p></div></div></details></section>
 <div class="analysis-grid"><section class="panel"><div class="section-head"><div><h2>호가·실거래 추이</h2><p id="last-day" class="muted">마지막 정상 수집일 확인 중</p></div><div id="period" class="period" aria-label="조회 기간"><button data-days="30">30일</button><button data-days="90" class="active">90일</button><button data-days="180">180일</button></div></div><p id="coverage-summary" class="muted" aria-live="polite"></p><div id="chart" class="chart empty">단지와 면적형을 선택하세요.</div><div class="legend"><span class="legend-asking">● 수집일 호가 중앙값</span><span class="legend-transaction">◆ 계약일 실거래가</span><span>▮ 호가 표본 수</span><span>○ 수집 완료·포함 0건</span><span>빈칸 · 수집 없음</span></div></section><aside class="panel summary"><h2>가격 요약</h2><div id="price-summary" class="notice">단지와 면적형을 선택하세요.</div><h2>실거래 비교</h2><div id="comparison" class="notice">단지와 면적형을 선택하세요.</div></aside></div>
 <div class="details-grid"><section class="panel"><h2>선택한 날짜의 매물</h2><div id="day-detail" class="notice" aria-live="polite">그래프의 점을 선택하세요.</div></section>
-<section class="panel"><h2>데이터 품질</h2><p>완료된 목록 수집 중 중복 검증을 통과하고, 단지 출처가 직접 확인되었거나 레거시 기준으로 허용되며 원천 단지번호와 검증된 면적형이 일치하는 매매 매물만 포함합니다. 원천에서 파싱된 유효한 양수 호가가 필요합니다. 원천 단지번호가 확인되지 않은 매물은 임의로 추가하지 않습니다.</p><div id="quality" class="notice">전체 품질 요약을 불러오는 중입니다.</div><p class="muted">전체 품질 요약은 모든 완료 수집일의 전체 관측 기준이며, 선택 단지의 제외 건수가 아닙니다. 이관 자료의 payload 저장 시각은 개별 상세 수집 시각을 증명하지 않습니다.</p></section></div>
+<section class="panel"><h2>데이터 품질</h2><p id="quality-policy"></p><div id="quality" class="notice">전체 품질 요약을 불러오는 중입니다.</div></section></div>
 <section class="panel" id="molit-panel">
   <h2>국토교통부 실거래 조회</h2>
   <p class="muted">국토교통부 원천 단지를 직접 선택해 월별 매매 기록을 확인합니다. 위 호가의 단지 선택과 별개입니다.</p>

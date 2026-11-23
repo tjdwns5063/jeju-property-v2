@@ -1,4 +1,17 @@
 const $ = id => document.getElementById(id);
+const target = new URLSearchParams(location.search);
+const official = target.get('basis') !== 'kcr' &&
+  (target.has('official_complex') || !target.has('complex'));
+const catalogPath = official ? '/official-complexes' : '/complexes';
+const complexId = complex => complex?.[official ? 'official_id' : 'kcr_apt_idx'];
+const complexPath = complex => `${official ? catalogPath : '/complexes/kcr'}/${encodeURIComponent(complexId(complex))}`;
+const areaId = area => official ? area.exclusive_area_m2 : area.source_area_id;
+const areaParams = area => {
+  const params = new URLSearchParams({area_m2: area.exclusive_area_m2});
+  if (!official) params.set('source_area_id', area.source_area_id);
+  return params;
+};
+const displayAddress = complex => complex.address || complex.road_address;
 const state = {region: '', complex: null, areas: [], days: 90, request: 0, dayRequest: 0};
 const number = value => Number(value).toLocaleString('ko-KR');
 const money = value => value == null ? '—' : `${number(value)}원`;
@@ -21,15 +34,15 @@ function clearAnalysis(message) {
 }
 const catalog = [];
 let askingAvailability;
-function hasAskingData(complex, areaId) {
-  const areas = askingAvailability?.[complex.kcr_apt_idx] || {};
-  return areaId === undefined
+function hasAskingData(complex, key) {
+  const areas = askingAvailability?.[complexId(complex)] || {};
+  return key === undefined
     ? Object.values(areas).some(age => age < state.days)
-    : areas[areaId] < state.days;
+    : areas[key] < state.days;
 }
 const noRegion = '지역 정보 없음';
 function complexRegion(item) {
-  return item.address?.match(/(?:^|\s)[가-힣]+시\s+([^\s]+[읍면동])(?:\s|$)/)?.[1] || noRegion;
+  return displayAddress(item)?.match(/(?:^|\s)[가-힣]+시\s+([^\s]+[읍면동])(?:\s|$)/)?.[1] || noRegion;
 }
 $('region').onchange = () => {
   state.region = $('region').value;
@@ -44,19 +57,28 @@ $('region').onchange = () => {
 };
 $('query').oninput = renderCatalog;
 $('catalog-retry').onclick = loadCatalog;
+$('basis-official').hidden = official;
+$('basis-kcr').hidden = !official;
+$('catalog-basis').textContent = official ? '한국부동산원 공적 단지' : '제주교차로 단지';
+$('area-label').textContent = official ? '전용면적' : '원천 면적형';
+$('quality-policy').textContent = official
+  ? '중복 검증을 통과한 완료 수집일의 매물 중 공적 단지에 연결되고, 전용면적이 검증됐으며, 원천에서 파싱한 양수 매매 호가가 있는 관측을 포함합니다.'
+  : '중복 검증을 통과한 완료 수집일의 매물 중 출처와 원천 면적형이 확인되며, 원천에서 파싱한 양수 매매 호가가 있는 관측을 포함합니다.';
 async function loadCatalog() {
   $('catalog-retry').hidden = true;
   $('region-message').textContent = '단지 목록을 불러오는 중…';
   const items = [];
-  const availabilityRequest = api('/asking-availability').catch(() => null);
+  const pageSize = official ? 500 : 100;
+  const availabilityPath = official ? catalogPath + '/asking-availability' : '/asking-availability';
+  const availabilityRequest = api(availabilityPath).catch(() => null);
   try {
-    for (let offset = 0; ; offset += 100) {
-      const page = await api(`/complexes?limit=100&offset=${offset}`);
-      if (offset && page.items.some(item => item.kcr_apt_idx === items[0]?.kcr_apt_idx)) {
+    for (let offset = 0; ; offset += pageSize) {
+      const page = await api(`${catalogPath}?limit=${pageSize}&offset=${offset}`);
+      if (offset && page.items.some(item => complexId(item) === complexId(items[0]))) {
         throw new Error('단지 목록을 끝까지 불러올 수 없습니다. 로컬 API 업데이트를 확인하세요.');
       }
       items.push(...page.items);
-      if (page.items.length < 100) break;
+      if (page.items.length < pageSize) break;
     }
     catalog.splice(0, catalog.length, ...items);
     const counts = new Map();
@@ -75,32 +97,41 @@ async function loadCatalog() {
     if (!availability?.asking_area_age_days) throw new Error('호가 데이터 상태를 확인할 수 없습니다. 다시 불러오세요.');
     askingAvailability = availability.asking_area_age_days;
     renderCatalog();
-    const target = new URLSearchParams(location.search);
-    const complex = catalog.find(item => item.kcr_apt_idx === target.get('complex'));
+    const complex = catalog.find(item => complexId(item) === target.get(official ? 'official_complex' : 'complex'));
     if (complex && hasAskingData(complex)) {
       await selectComplex(complex);
-      const index = state.areas.findIndex(area => area.source_area_id === target.get('area'));
-      if (state.complex === complex && index >= 0 && hasAskingData(complex, state.areas[index].source_area_id)) {
+      const index = state.areas.findIndex(area => areaId(area) === target.get('area'));
+      if (state.complex === complex && index >= 0 && hasAskingData(complex, areaId(state.areas[index]))) {
         $('area').value = String(index);
         loadAnalysis();
       }
       renderCatalog();
     }
-    loadQuality();
+    if (official) {
+      $('last-day').textContent = `마지막 정상 수집일 ${availability.latest_complete_list_day || '없음'}`;
+      $('quality').textContent = `공적 단지 ${number(catalog.length)}개 · 최근 366일 검증 호가가 있는 단지 ${number(Object.keys(askingAvailability).length)}개`;
+    } else loadQuality();
   } catch (error) {
     $('region-message').textContent = error.message;
     $('catalog-retry').hidden = false;
+    $('last-day').textContent = '마지막 정상 수집일 확인 실패';
+    $('quality').textContent = '품질 요약을 불러오지 못했습니다.';
   }
 }
 function renderCatalog() {
   const query = $('query').value.trim().toLowerCase();
   const items = catalog.filter(item => (!state.region || complexRegion(item) === state.region) &&
-    (!query || `${item.name || ''} ${item.address || ''}`.toLowerCase().includes(query)));
+    (!query || [item.name, item.address, item.road_address, ...(item.aliases || [])]
+      .some(value => value?.toLowerCase().includes(query))));
   const availabilityLabel = askingAvailability
     ? `최근 ${state.days}일 호가 있음 ${number(items.filter(item => hasAskingData(item)).length)}개`
     : '호가 데이터 확인 중';
   $('region-message').textContent = `${state.region || '전체 지역'} · 단지 ${number(items.length)}개 · ${availabilityLabel}`;
-  $('results').innerHTML = items.map((item, i) => `<button type="button" class="result" ${hasAskingData(item) ? '' : 'disabled'} aria-pressed="${item.kcr_apt_idx === state.complex?.kcr_apt_idx}" data-index="${i}"><strong>${esc(item.name || '이름 없음')}</strong><span>${esc(item.address || '주소 없음')} · 면적형 ${item.verified_area_type_count}개${hasAskingData(item) ? '' : askingAvailability ? ' · 기간 내 호가 없음' : ' · 확인 중'}</span></button>`).join('') || '조건에 맞는 단지가 없습니다.';
+  $('results').innerHTML = items.map((item, i) => {
+    const areaCount = official ? '' : ` · 면적형 ${item.verified_area_type_count}개`;
+    const availability = hasAskingData(item) ? '' : askingAvailability ? ' · 기간 내 호가 없음' : ' · 확인 중';
+    return `<button type="button" class="result" ${hasAskingData(item) ? '' : 'disabled'} aria-pressed="${complexId(item) === complexId(state.complex)}" data-index="${i}"><strong>${esc(item.name || '이름 없음')}</strong><span>${esc(displayAddress(item) || '주소 없음')}${areaCount}${availability}</span></button>`;
+  }).join('') || '조건에 맞는 단지가 없습니다.';
   $('results').scrollTop = 0;
   $('results').querySelectorAll('button').forEach(button => button.onclick = () => {
     $('results').querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
@@ -112,10 +143,10 @@ loadCatalog();
 async function selectComplex(complex) {
   state.complex = complex; state.areas = []; ++state.request;
   $('selection-summary').textContent = `${complexRegion(complex)} · ${complex.name || '이름 없음'}`;
-  $('selection').hidden = false; $('complex-name').textContent = complex.name || '이름 없음'; $('complex-address').textContent = complex.address || '주소 없음';
+  $('selection').hidden = false; $('complex-name').textContent = complex.name || '이름 없음'; $('complex-address').textContent = displayAddress(complex) || '주소 없음';
   $('area').innerHTML = ''; $('area').disabled = true; $('area-message').textContent = '면적형을 불러오는 중…'; clearAnalysis('면적형을 선택하세요.');
   try {
-    const data = await api(`/complexes/kcr/${encodeURIComponent(complex.kcr_apt_idx)}/areas`);
+    const data = await api(`${complexPath(complex)}/areas`);
     if (state.complex !== complex) return;
     state.areas = data.items;
     renderAreaOptions();
@@ -126,12 +157,14 @@ function renderAreaOptions() {
   const select = $('area');
   const previous = select.value;
   select.innerHTML = '<option value="">면적형 선택</option>' + state.areas.map((area, i) => {
-    const available = hasAskingData(state.complex, area.source_area_id);
-    return `<option value="${i}" ${available ? '' : 'disabled'}>${esc(area.name || '면적형')} · 전용 ${esc(area.exclusive_area_m2)}㎡ · ID ${esc(area.source_area_id)}${available ? '' : ' · 기간 내 호가 없음'}</option>`;
+    const available = hasAskingData(state.complex, areaId(area));
+    const label = official ? `전용 ${esc(area.exclusive_area_m2)}㎡` :
+      `${esc(area.name || '면적형')} · 전용 ${esc(area.exclusive_area_m2)}㎡ · ID ${esc(area.source_area_id)}`;
+    return `<option value="${i}" ${available ? '' : 'disabled'}>${label}${available ? '' : ' · 기간 내 호가 없음'}</option>`;
   }).join('');
   if (previous && !select.options[Number(previous) + 1]?.disabled) select.value = previous;
-  select.disabled = !state.areas.some(area => hasAskingData(state.complex, area.source_area_id));
-  $('area-message').textContent = select.disabled ? '선택한 기간에 호가가 있는 면적형이 없습니다.' : '원천 면적형을 선택하세요.';
+  select.disabled = !state.areas.some(area => hasAskingData(state.complex, areaId(area)));
+  $('area-message').textContent = select.disabled ? '선택한 기간에 호가가 있는 면적이 없습니다.' : '';
 }
 $('area').onchange = loadAnalysis;
 document.querySelectorAll('#period button').forEach(button => button.onclick = () => {
@@ -150,10 +183,10 @@ async function loadAnalysis() {
   }
   const area = state.areas[Number($('area').value)], complex = state.complex;
   $('selection-summary').textContent = `${complexRegion(complex)} · ${complex.name} · 전용 ${number(area.exclusive_area_m2)}㎡`;
-  const params = `area_m2=${encodeURIComponent(area.exclusive_area_m2)}&source_area_id=${encodeURIComponent(area.source_area_id)}`;
+  const params = areaParams(area);
   clearAnalysis('분석 데이터를 불러오는 중…');
   try {
-    const base = `/complexes/kcr/${encodeURIComponent(complex.kcr_apt_idx)}`;
+    const base = complexPath(complex);
     const days = state.days;
     const comparison = await api(`${base}/comparison?${params}&window_days=${days}`);
     if (request !== state.request) return;
@@ -287,12 +320,13 @@ function renderDays(days, transactions) {
 
 async function showDay(day) {
   const request = state.request, area = state.areas[Number($('area').value)];
-  const params = `day=${encodeURIComponent(day.date)}&area_m2=${encodeURIComponent(area.exclusive_area_m2)}&source_area_id=${encodeURIComponent(area.source_area_id)}`;
+  const params = areaParams(area);
+  params.set('day', day.date);
   const detail = $('day-detail');
   const selection = ++state.dayRequest;
   detail.textContent = `${day.date} 매물을 불러오는 중…`;
   try {
-    const data = await api(`/complexes/kcr/${encodeURIComponent(state.complex.kcr_apt_idx)}/asking-listings?${params}`);
+    const data = await api(`${complexPath(state.complex)}/asking-listings?${params}`);
     if (request !== state.request || selection !== state.dayRequest) return;
     const prices = data.items.map(item => Number(item.price_amount_krw));
     const range = prices.length ? `${money(Math.min(...prices))} ~ ${money(Math.max(...prices))}` : '—';
