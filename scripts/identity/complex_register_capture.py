@@ -16,8 +16,8 @@ from xml.etree import ElementTree
 
 import requests
 
-from scripts.complex_identity_snapshot import digest
-from scripts.complex_identity_inputs import read_json
+from scripts.identity.complex_identity_snapshot import digest
+from scripts.identity.complex_identity_inputs import read_json
 
 BASE = "https://apis.data.go.kr/1613000/BldRgstHubService/"
 OPS = {
@@ -255,7 +255,7 @@ def main():
     if args.out.resolve() in {args.capture.resolve(), args.previous.parent.resolve()}:
         parser.error("Use a separate capture directory")
     key = os.getenv("MOLIT_API_KEY")
-    envfile = Path(__file__).resolve().parents[1] / ".env"
+    envfile = Path(__file__).resolve().parents[2] / ".env"
     if not key and envfile.is_file():
         key = next((s.split("=", 1)[1].strip().strip('"\'') for s in envfile.read_text().splitlines()
                     if s.startswith("MOLIT_API_KEY=")), "")

@@ -6,8 +6,8 @@ import json
 import os
 from pathlib import Path
 
-from scripts.complex_identity_v2 import encode
-from scripts.complex_identity_inputs import read_json
+from scripts.identity.complex_identity_v2 import encode
+from scripts.identity.complex_identity_inputs import read_json
 
 
 def store(conn, directory):

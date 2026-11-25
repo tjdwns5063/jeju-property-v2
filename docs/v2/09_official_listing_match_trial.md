@@ -13,9 +13,9 @@
 `0006_official_listing_mapping.sql`을 적용한 뒤 공식 목록을 한 번 적재한다. 검토 결과는 적용 전 먼저 검사할 수 있다. `--apply`를 넣으면 같은 검증을 통과한 전체 묶음을 한 트랜잭션으로 반영한다.
 
 ```sh
-python -m scripts.apply_official_listing_review --catalog artifacts/official-listing-review-20261122/catalog.json --apply
-python -m scripts.apply_official_listing_review --reviews ./jeju-official-review-57.json
-python -m scripts.apply_official_listing_review --reviews ./jeju-official-review-57.json --apply
+python -m scripts.official_listings.apply_official_listing_review --catalog artifacts/official-listing-review-20261122/catalog.json --apply
+python -m scripts.official_listings.apply_official_listing_review --reviews ./jeju-official-review-57.json
+python -m scripts.official_listings.apply_official_listing_review --reviews ./jeju-official-review-57.json --apply
 ```
 
 자동 연결 결과는 `--automatic`에 같은 실행의 `automatic.json`을 전달한다. 가져오기는 공식 목록 버전, 실행, 매물번호, 관측 payload를 검증한다. 동일 판정을 재적용해도 중복되지 않는다. 수동 판정은 자동 판정보다 우선하며, 다른 판정이 이미 DB에 있으면 묶음 전체가 거부된다.
@@ -32,7 +32,7 @@ python -m scripts.apply_official_listing_review --reviews ./jeju-official-review
 set -a
 source .env
 set +a
-PGPASSWORD="$V2_DB_PASSWORD" python -m scripts.official_listing_trial \
+PGPASSWORD="$V2_DB_PASSWORD" python -m scripts.official_listings.official_listing_trial \
     --day 2026-11-22 --out artifacts/official-listing-review-20261122
 python -m pytest -q tests/test_official_listing_match.py
 ```

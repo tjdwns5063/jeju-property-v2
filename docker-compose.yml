@@ -19,10 +19,20 @@ services:
         read_only: true
         bind:
           create_host_path: false
-      - ./db/migrations/0006_official_listing_mapping.sql:/docker-entrypoint-initdb.d/0006_official_listing_mapping.sql:ro
-      - ./db/migrations/0007_retire_mapping_helpers.sql:/docker-entrypoint-initdb.d/0007_retire_mapping_helpers.sql:ro
+      - type: bind
+        source: ./db/migrations/0006_official_listing_mapping.sql
+        target: /docker-entrypoint-initdb.d/0006_official_listing_mapping.sql
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./db/migrations/0007_retire_mapping_helpers.sql
+        target: /docker-entrypoint-initdb.d/0007_retire_mapping_helpers.sql
+        read_only: true
+        bind:
+          create_host_path: false
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U jeju_v2 -d jeju_property_v2"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U jeju_v2 -d jeju_property_v2"]
       interval: 5s
       timeout: 3s
       retries: 15
@@ -37,6 +47,12 @@ services:
       PGUSER: jeju_v2
       PGPASSWORD: ${V2_DB_PASSWORD:?Create .env and set V2_DB_PASSWORD}
       PGOPTIONS: "-c timezone=UTC"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/ready', timeout=6).close()"]
+      interval: 10s
+      timeout: 8s
+      retries: 5
+      start_period: 10s
     ports:
       - "127.0.0.1:8001:8000"
     depends_on:
@@ -50,7 +66,8 @@ services:
     ports:
       - "127.0.0.1:5174:80"
     depends_on:
-      - api
+      api:
+        condition: service_healthy
 
 volumes:
   jeju_v2_pgdata:

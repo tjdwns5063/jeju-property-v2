@@ -3,8 +3,8 @@ from threading import Event
 
 import pytest
 
-from scripts.complex_identity_addresses import lot_key
-from scripts.complex_register_capture import operation, page_values, response_body
+from scripts.identity.complex_identity_addresses import lot_key
+from scripts.identity.complex_register_capture import operation, page_values, response_body
 
 
 def test_stated_parcel_keeps_mountain_and_respects_legal_code():
@@ -43,7 +43,7 @@ def test_resume_reuses_a_checked_page(tmp_path, monkeypatch):
         calls.append(url)
         return Reply()
 
-    monkeypatch.setattr("scripts.complex_register_capture.requests.get", request)
+    monkeypatch.setattr("scripts.identity.complex_register_capture.requests.get", request)
     key = "50110-13700-0-0261-0037"
     root = Path(tmp_path)
     for _ in range(2):

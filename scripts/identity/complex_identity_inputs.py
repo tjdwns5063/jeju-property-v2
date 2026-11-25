@@ -8,8 +8,8 @@ import json
 import re
 
 from backend.app.domain.complex_identity import Building, Candidate, Case, Mapping, SourceState
-from scripts.complex_identity_snapshot import digest
-from scripts.molit_mapping_candidates import ADDRESS_WITH_SUFFIX_PATTERN, kcr_location, normalize_name
+from scripts.identity.complex_identity_snapshot import digest
+from scripts.identity.molit_mapping_candidates import ADDRESS_WITH_SUFFIX_PATTERN, kcr_location, normalize_name
 
 
 def read_json(path):
@@ -206,7 +206,7 @@ def normalize(capture, baseline_path, expansion=None):
             )))
 
     if expanded:
-        from scripts.complex_identity_addresses import legal_codes as address_codes, lot_key
+        from scripts.identity.complex_identity_addresses import legal_codes as address_codes, lot_key
         public_codes = address_codes(raw)
         related_lots = {lot for key, observed in expanded.items() if key not in original_registers
                         for lot in observed["related_lots"]}

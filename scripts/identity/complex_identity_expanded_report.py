@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 
-from scripts.complex_identity_report import badge, case_detail, h, reason, relative, table
+from scripts.identity.complex_identity_report import badge, case_detail, h, reason, relative, table
 
 OPERATIONS = {"recap": "총괄표제부", "title": "표제부", "basis": "기본개요", "attached": "부속지번",
               "unit": "전유부", "area": "전유공용면적"}

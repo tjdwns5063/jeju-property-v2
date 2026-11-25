@@ -1,7 +1,7 @@
 from collections import defaultdict
 
 from backend.app.domain.complex_identity import Candidate, Case, SourceState
-from scripts.complex_r5_experiment import diagnose, dong_key, normalized_road, unit_composition
+from scripts.identity.complex_r5_experiment import diagnose, dong_key, normalized_road, unit_composition
 
 
 LOT = "50110-25024-0-1449-0001"

@@ -15,7 +15,7 @@
 저장소 루트에서 프로젝트 Python 환경을 사용한다. 보존 입력은 `artifacts/` 아래 최초 V1, 확장 V1, 개선 R5, 경계 연구와 관계 검증 2단계의 2026-11-22 자료다. 실행기는 해당 입력을 읽기 전용으로 연다.
 
 ```sh
-python -m scripts.complex_identity_v2 --out artifacts/complex-identity-v2-20261122
+python -m scripts.identity.complex_identity_v2 --out artifacts/complex-identity-v2-20261122
 python -m pytest -q tests/test_complex_identity_v2.py
 ```
 
@@ -26,14 +26,14 @@ python -m pytest -q tests/test_complex_identity_v2.py
 ```sh
 psql "$COMPLEX_IDENTITY_AUDIT_DSN" -v ON_ERROR_STOP=1 -f db/audit/complex_identity_v1.sql
 psql "$COMPLEX_IDENTITY_AUDIT_DSN" -v ON_ERROR_STOP=1 -f db/audit/complex_identity_v2.sql
-python -m scripts.complex_identity_v2_store artifacts/complex-identity-v2-20261122
+python -m scripts.identity.complex_identity_v2_store artifacts/complex-identity-v2-20261122
 ```
 
 감사 저장기는 전용 DB 이름, 실행·입력·그래프 해시와 코호트를 검사한다. 기존 실행을 재시도하면 기존 결과의 일치를 확인한다. 운영 검증은 DB 읽기 전용 연결의 전체 매핑과 세 서비스 GET 응답을 해시한다.
 
 ```sh
-python -m scripts.complex_identity_v2_verify_service /tmp/jeju-v2-service-before.json
-python -m scripts.complex_identity_v2 --out artifacts/complex-identity-v2-20261122
-python -m scripts.complex_identity_v2_verify_service /tmp/jeju-v2-service-after.json
+python -m scripts.identity.complex_identity_v2_verify_service /tmp/jeju-v2-service-before.json
+python -m scripts.identity.complex_identity_v2 --out artifacts/complex-identity-v2-20261122
+python -m scripts.identity.complex_identity_v2_verify_service /tmp/jeju-v2-service-after.json
 cmp /tmp/jeju-v2-service-before.json /tmp/jeju-v2-service-after.json
 ```

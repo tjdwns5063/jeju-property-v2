@@ -3,8 +3,8 @@ from collections import Counter, defaultdict
 from decimal import Decimal, InvalidOperation
 import re
 
-from scripts.complex_identity_inputs import complex_name
-from scripts.complex_r5_experiment import date_value, dong_key, normalized_road
+from scripts.identity.complex_identity_inputs import complex_name
+from scripts.identity.complex_r5_experiment import date_value, dong_key, normalized_road
 
 VERSION = "complex-identity-relations-v2.0.0"
 UNIT_FAMILY = "building-register-derived"

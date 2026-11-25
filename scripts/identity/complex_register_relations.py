@@ -4,8 +4,8 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from decimal import Decimal, InvalidOperation
 
-from scripts.complex_register_bulk import read_operation
-from scripts.complex_register_capture import PARCEL, ZERO, parcel_key
+from scripts.identity.complex_register_bulk import read_operation
+from scripts.identity.complex_register_capture import PARCEL, ZERO, parcel_key
 
 
 def identity(row):

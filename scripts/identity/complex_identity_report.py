@@ -5,7 +5,7 @@ from html import escape
 import os
 from urllib.parse import quote
 
-from scripts.complex_identity_inputs import read_json
+from scripts.identity.complex_identity_inputs import read_json
 
 
 STATUS = {

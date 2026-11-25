@@ -7,9 +7,9 @@ from zipfile import ZipFile
 
 from bs4 import BeautifulSoup
 
-from scripts.complex_identity_inputs import csv_rows, read_json, road_name
-from scripts.complex_identity_snapshot import digest
-from scripts.molit_mapping_candidates import normalize_name
+from scripts.identity.complex_identity_inputs import csv_rows, read_json, road_name
+from scripts.identity.complex_identity_snapshot import digest
+from scripts.identity.molit_mapping_candidates import normalize_name
 
 LOT = re.compile(r"^(?:제주 |제주도 |제주특별자치도 )?제주시\s+"
                  r"([가-힣]+(?:\s+[가-힣]+리)?)\s+(산\s*)?(\d{1,4})(?:-(\d{1,4}))?(?=\s|번지|$)")
@@ -37,7 +37,7 @@ def lot_key(address, codes):
 
 
 def juso_records(directory):
-    from scripts.complex_register_bulk import digest_file
+    from scripts.identity.complex_register_bulk import digest_file
 
     archive = directory / "building.zip"
     meta = directory / "building.source.json"

@@ -9,12 +9,12 @@ import json
 from pathlib import Path
 import sqlite3
 
-from scripts.complex_identity_addresses import legal_codes, lot_key
-from scripts.complex_identity_inputs import csv_rows, read_json
-from scripts.complex_identity_v2_rules import UNIT_FAMILY, VERSION, assess_candidate, decide
-from scripts.complex_register_bulk import digest_file
-from scripts.complex_register_capture import parcel_key
-from scripts.complex_r5_holdout import molit_by_parcel
+from scripts.identity.complex_identity_addresses import legal_codes, lot_key
+from scripts.identity.complex_identity_inputs import csv_rows, read_json
+from scripts.identity.complex_identity_v2_rules import UNIT_FAMILY, VERSION, assess_candidate, decide
+from scripts.identity.complex_register_bulk import digest_file
+from scripts.identity.complex_register_capture import parcel_key
+from scripts.identity.complex_r5_holdout import molit_by_parcel
 
 DATE = "20261122"
 DEFAULT_OUT = Path(f"artifacts/complex-identity-v2-{DATE}")
@@ -320,8 +320,8 @@ def relationship_graph(result, row, official, groups, provenance):
 
 
 def run(root, out):
-    from scripts.complex_identity_v2_holdout import independent_review
-    from scripts.complex_identity_v2_report import render
+    from scripts.identity.complex_identity_v2_holdout import independent_review
+    from scripts.identity.complex_identity_v2_report import render
 
     capture = root / f"complex-boundary-{DATE}"
     raw = capture / "raw"

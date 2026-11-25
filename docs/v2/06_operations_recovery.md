@@ -70,7 +70,7 @@ docker compose -f docker-compose.yml -f docker-compose.collectors.yml \
 | 수집·API | 배포 이미지의 수집·운영 회귀 135개와 백엔드 40개 통과. 운영 API 8001·8002 모두 호가 일별 관측과 실거래 이력 반환. 운영 스케줄러에서 다음 예약 11/22 21:00·11/23 04:00 확인 |
 | 서비스 영향 | V2 목록 스케줄러만 교체하고 감시 컨테이너 추가. V2 DB·API·상세 작업자 및 V1 컨테이너 ID 유지. 운영 마이그레이션 실행 없음 |
 
-운영 반영에는 기존 스케줄러의 Python 런타임·의존성에 O1 소스를 추가한 이미지를 사용했다. 다음 반영에서는 이미지 검증 후 `up -d --no-deps --no-build v2-list-scheduler v2-pipeline-monitor`로 두 서비스만 교체하고 수동 수집기 이미지에도 같은 보호 코드를 사용한다.
+운영 반영에는 기존 스케줄러의 Python 런타임·의존성에 O1 소스를 추가한 이미지를 사용했다. 다음 반영에서는 기본 Compose와 수집 Compose를 함께 지정해 `build v2-list-scheduler v2-pipeline-monitor`로 두 이미지를 빌드한다. 이미지 검증 후 `up -d --no-deps --no-build v2-list-scheduler v2-pipeline-monitor`로 두 서비스만 교체하고 수동 수집기 이미지에도 같은 보호 코드를 사용한다.
 
 ## 백업 복원과 빈 DB 구축
 

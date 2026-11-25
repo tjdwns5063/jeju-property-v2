@@ -4,12 +4,12 @@ from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
-from scripts.complex_identity_inputs import digest, read_json
-from scripts.complex_identity_store import serialized
-from scripts.complex_identity_v2 import DATE, write_json
-from scripts.molit_mapping_candidates import find_password
+from scripts.identity.complex_identity_inputs import digest, read_json
+from scripts.identity.complex_identity_store import serialized
+from scripts.identity.complex_identity_v2 import DATE, write_json
+from scripts.identity.molit_mapping_candidates import find_password
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 BASELINE = ROOT / "artifacts" / f"complex-identity-v1-{DATE}" / "baseline.json"
 REQUESTS = {
     "asking": ("/api/v2/complexes/kcr/1037951/asking-days", {"area_m2": "45.9", "days": 7}),

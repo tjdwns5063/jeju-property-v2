@@ -2,10 +2,10 @@
 from collections import Counter, defaultdict
 from hashlib import sha256
 
-from scripts.complex_identity_inputs import complex_name
-from scripts.complex_identity_v2_rules import area, name_matches
-from scripts.complex_r5_experiment import dong_key, mois_buildings, normalized_road
-from scripts.complex_r5_holdout import PHASE
+from scripts.identity.complex_identity_inputs import complex_name
+from scripts.identity.complex_identity_v2_rules import area, name_matches
+from scripts.identity.complex_r5_experiment import dong_key, mois_buildings, normalized_road
+from scripts.identity.complex_r5_holdout import PHASE
 
 SEED = "jeju-identity-v2-independent-20261122-01"
 DIMENSIONS = ("incorrect_merge", "incorrect_official_id", "missing_residential_scope")

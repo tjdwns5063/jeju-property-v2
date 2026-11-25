@@ -12,11 +12,11 @@ import re
 from zipfile import ZipFile
 
 from backend.app.domain.complex_identity import adjudicate
-from scripts.complex_identity_addresses import legal_codes, lot_key
-from scripts.complex_identity_inputs import complex_name, csv_rows, normalize, read_json, road_name
-from scripts.complex_identity_store import serialized
-from scripts.complex_register_bulk import digest_file
-from scripts.molit_mapping_candidates import normalize_name
+from scripts.identity.complex_identity_addresses import legal_codes, lot_key
+from scripts.identity.complex_identity_inputs import complex_name, csv_rows, normalize, read_json, road_name
+from scripts.identity.complex_identity_store import serialized
+from scripts.identity.complex_register_bulk import digest_file
+from scripts.identity.molit_mapping_candidates import normalize_name
 
 VERSION = "complex-identity-r5-residential-trial-v1"
 CONFIRMED = "CONFIRMED"
@@ -583,8 +583,8 @@ def summarize(details):
 
 
 def main():
-    from scripts.complex_r5_report import write_report
-    from scripts.complex_r5_holdout import validate_holdout
+    from scripts.identity.complex_r5_report import write_report
+    from scripts.identity.complex_r5_holdout import validate_holdout
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--capture", type=Path, required=True)

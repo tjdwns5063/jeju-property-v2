@@ -1,8 +1,4 @@
-from pathlib import Path
-import sys
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from molit_mapping_candidates import (KCRProfile, MolitProfile, find_exact_candidates,
+from scripts.identity.molit_mapping_candidates import (KCRProfile, MolitProfile, find_exact_candidates,
                                       normalize_name, kcr_location)
 
 

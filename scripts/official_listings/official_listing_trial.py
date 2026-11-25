@@ -16,14 +16,14 @@ from backend.app.domain.official_listing_match import (
     AREA_TOLERANCE, POLICY, OfferClues, OfficialComplex, OfficialListingMatcher, building_key,
 )
 from collectors.kcr_parsers import listing_complex_name, parse_listing_match_fields
-from scripts.complex_identity_addresses import legal_codes, lot_key
-from scripts.complex_identity_inputs import csv_rows, read_json
-from scripts.complex_register_bulk import digest_file
-from scripts.complex_identity_v2 import REB_NAMES, write_json
-from scripts.official_listing_review import write_review
+from scripts.identity.complex_identity_addresses import legal_codes, lot_key
+from scripts.identity.complex_identity_inputs import csv_rows, read_json
+from scripts.identity.complex_register_bulk import digest_file
+from scripts.identity.complex_identity_v2 import REB_NAMES, write_json
+from scripts.official_listings.official_listing_review import write_review
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 RAW = ROOT / "artifacts/complex-boundary-20261122/raw"
 RELATIONSHIPS = ROOT / "artifacts/complex-identity-v2-20261122/decisions.json"
 ROAD = re.compile(r"^(?:제주특별자치도 |제주도 |제주 )?(?:제주시 )?"

@@ -1,9 +1,7 @@
 services:
   v2-collector:
     profiles: ["manual-collector"]
-    build:
-      context: ./collectors
-      dockerfile: Dockerfile
+    build: ./collectors
     environment:
       PGHOST: db
       PGPORT: "5432"
@@ -20,10 +18,9 @@ services:
     restart: "no"
 
   v2-list-scheduler:
+    init: true
     image: jeju-property-v2-list-scheduler
-    build:
-      context: ./collectors
-      dockerfile: Dockerfile
+    build: ./collectors
     environment:
       PGHOST: db
       PGPORT: "5432"
@@ -40,7 +37,7 @@ services:
     volumes:
       - v2_list_lock:/run/v2-list-lock
       - v2_molit_spool:/var/lib/v2-molit
-      - ${HOME}/Library/Application Support/jeju-property-v2/molit-spool:/var/lib/v2-molit/spool
+      - ${MOLIT_SPOOL_HOST_DIR:-${HOME}/Library/Application Support/jeju-property-v2/molit-spool}:/var/lib/v2-molit/spool
     depends_on:
       db:
         condition: service_healthy
@@ -48,7 +45,7 @@ services:
     command: ["python", "-u", "-m", "collectors.list_scheduler"]
 
   v2-pipeline-monitor:
-    image: jeju-property-v2-list-scheduler
+    build: ./collectors
     environment:
       PGHOST: db
       PGPORT: "5432"
@@ -57,11 +54,14 @@ services:
       PGPASSWORD: ${V2_DB_PASSWORD:?Set V2_DB_PASSWORD in .env}
     volumes:
       - type: bind
-        source: ${HOME}/Library/Application Support/jeju-property-v2/molit-spool
+        source: ${MOLIT_SPOOL_HOST_DIR:-${HOME}/Library/Application Support/jeju-property-v2/molit-spool}
         target: /spool
         read_only: true
         bind:
           create_host_path: false
+    depends_on:
+      db:
+        condition: service_healthy
     restart: always
     command: ["python", "-u", "-m", "collectors.pipeline_monitor"]
     logging:

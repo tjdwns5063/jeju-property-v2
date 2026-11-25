@@ -1,0 +1,10 @@
+*
+!Dockerfile
+!nginx.conf
+!index.html
+!app.js
+!style.css
+**/__pycache__/
+**/.DS_Store
+**/*.pyc
+**/*.before_*

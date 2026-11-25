@@ -6,8 +6,8 @@ from decimal import Decimal
 from hashlib import sha256
 import re
 
-from scripts.complex_identity_inputs import complex_name, read_json
-from scripts.complex_r5_experiment import CONFIRMED, dong_key, normalized_road, promoted
+from scripts.identity.complex_identity_inputs import complex_name, read_json
+from scripts.identity.complex_r5_experiment import CONFIRMED, dong_key, normalized_road, promoted
 
 PHASE = re.compile(r"(?:제)?\d+(?:차|단지)$")
 SAMPLE_SALT = "jeju-r5-heldout-v1"
@@ -204,7 +204,7 @@ def extract_public_prices(archive, target):
     import json
     from zipfile import ZipFile
 
-    from scripts.complex_register_bulk import digest_file
+    from scripts.identity.complex_register_bulk import digest_file
 
     checksum = sha256()
     rows = defaultdict(list)

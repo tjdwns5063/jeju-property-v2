@@ -5,12 +5,12 @@ import json
 from pathlib import Path
 import sqlite3
 
-from scripts.complex_identity_addresses import legal_codes, lot_key
-from scripts.complex_identity_inputs import csv_rows, read_json
-from scripts.complex_r5_experiment import mois_buildings
-from scripts.complex_r5_holdout import molit_by_parcel
-from scripts.complex_register_bulk import digest_file
-from scripts.complex_register_capture import parcel_key
+from scripts.identity.complex_identity_addresses import legal_codes, lot_key
+from scripts.identity.complex_identity_inputs import csv_rows, read_json
+from scripts.identity.complex_r5_experiment import mois_buildings
+from scripts.identity.complex_r5_holdout import molit_by_parcel
+from scripts.identity.complex_register_bulk import digest_file
+from scripts.identity.complex_register_capture import parcel_key
 
 ROOT = Path("artifacts")
 R5 = ROOT / "complex-r5-20261122"
@@ -393,7 +393,7 @@ def write_report(run):
         "- 공식 기본·동정보 파일은 동일·관련지번 범위에서 전체 분류를 재검색했다. 경쟁 KCR은 745개 보존 "
         "코호트의 지번, 표제부 PK, 공식 후보 ID 공유 여부를 확인했다. 인접 비교 표본 대림2차는 참고용이며 20개에 포함하지 않았다.",
         "- 운영 DB, 확정 매핑, 수집 및 통계에 대한 쓰기 작업은 없었다. 산출물은 보존 파일과 읽기 전용 SQLite로 생성했다.",
-        "", "```sh", ".venv/bin/python -m scripts.complex_relation_sample", "```", "",
+        "", "```sh", ".venv/bin/python -m scripts.identity.complex_relation_sample", "```", "",
         "[관계 그래프](index.html) · [원천 참조와 판정 JSON](decisions.json)", "",
     ]
     (OUT / "report.md").write_text("\n".join(lines), encoding="utf-8")

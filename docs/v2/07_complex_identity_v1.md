@@ -25,7 +25,7 @@
 
 ## 규칙 `complex-identity-v1`
 
-`scripts/complex_identity_inputs.py`가 후보와 검증 근거를 만든다. 주소를 전국 법정동 자료로 정규화하고 정확한 지번 또는 해당 표제부에 명시된 부속지번에서 REB 후보를 모두 읽는다. 주소 뒤 이름은 보존 페이지의 단지명과 정규화 후 동일한 경우만 제거한다. 후보를 내부 단지에 연결하는 결정은 순수 함수 `adjudicate`에서 내린다.
+`scripts/identity/complex_identity_inputs.py`가 후보와 검증 근거를 만든다. 주소를 전국 법정동 자료로 정규화하고 정확한 지번 또는 해당 표제부에 명시된 부속지번에서 REB 후보를 모두 읽는다. 주소 뒤 이름은 보존 페이지의 단지명과 정규화 후 동일한 경우만 제거한다. 후보를 내부 단지에 연결하는 결정은 순수 함수 `adjudicate`에서 내린다.
 
 | 규칙 | 판정 기준 |
 | --- | --- |
@@ -81,7 +81,7 @@ R1–R6는 모두 필수이며 확정 8개 각각에 적용됐다. R2의 정확 
 저장소 루트에서 보존 파일로 실행한다. 기준선 재수집은 별도 시점의 새 입력을 만들므로 기존 실행 재현에는 저장된 `baseline.json`을 사용한다.
 
 ```sh
-python -m scripts.complex_identity_audit \
+python -m scripts.identity.complex_identity_audit \
   --capture artifacts/complex-boundary-20261122 \
   --baseline artifacts/complex-identity-v1-20261122/baseline.json \
   --out artifacts/complex-identity-v1-20261122
@@ -89,7 +89,7 @@ python -m scripts.complex_identity_audit \
 python -m pytest -q tests/test_complex_identity.py
 ```
 
-새 기준선 캡처가 필요한 경우 `python -m scripts.complex_identity_snapshot --capture <원천 디렉터리> --out <새 기준선 파일> --legacy-container <레거시 DB 컨테이너>`로 단일 읽기 전용 V2 스냅샷과 별도의 레거시 읽기 기준선을 기록한다. HTML·JSON 보고서는 `artifacts/` 아래 로컬 관리자 자료다. 보존 자료의 법정동·대장·REB·제주시 공공자료는 원천 자료와 해시 목록을 함께 보관한다.
+새 기준선 캡처가 필요한 경우 `python -m scripts.identity.complex_identity_snapshot --capture <원천 디렉터리> --out <새 기준선 파일> --legacy-container <레거시 DB 컨테이너>`로 단일 읽기 전용 V2 스냅샷과 별도의 레거시 읽기 기준선을 기록한다. HTML·JSON 보고서는 `artifacts/` 아래 로컬 관리자 자료다. 보존 자료의 법정동·대장·REB·제주시 공공자료는 원천 자료와 해시 목록을 함께 보관한다.
 
 격리 PostgreSQL 16에서 동시 재시도는 실행 1개를, 시험 규칙 버전의 재판정은 실행 2개를 남겼다. 두 실행에 사용한 2,965개 근거는 중복 저장되지 않았다. 같은 입력·규칙으로 다른 결과를 쓰면 거부됐고, 운영 서비스 DB 이름에서는 저장 함수가 거부됐다. 스키마 삭제를 트랜잭션 안에서 시험한 뒤 롤백해 행 수를 확인했다. 1,132개 기존 매핑 전체의 해시와 호가 일별·호가/실거래 비교·MOLIT 이력 응답의 SHA-256은 격리 검증 전후 같았다.
 
@@ -98,7 +98,7 @@ python -m pytest -q tests/test_complex_identity.py
 ## 운영 적용 준비와 롤백
 
 1. 운영 적용 승인을 받은 범위를 ID와 검증된 연결 수준으로 고정한다. 신규 후보의 원문 링크·경쟁 후보·공적 단지코드를 재검토하고 개인정보가 포함된 원문과 판정 묶음은 관리자 접근으로 제한한다. 감사용 DB에만 마이그레이션을 적용하고 쓰기 역할은 운영 DB의 변경 권한 없이 구성한다.
-2. [운영 복구 절차](06_operations_recovery.md)의 검증 도구로 같은 스냅샷을 덤프·복원한다. 여기에 `complex`, `complex_mapping`, `complex_source_profile`, `complex_area_type` 전체 해시와 현재 원천 키 목록을 기록한다. 감사 DB 덤프와 원문 사본도 백업한다. 격리된 별도 DB에서 `db/audit/complex_identity_v1.sql`을 적용하고, DSN을 `COMPLEX_IDENTITY_AUDIT_DSN`으로 전달해 `python -m scripts.complex_identity_store <decisions.json>`을 실행한다.
+2. [운영 복구 절차](06_operations_recovery.md)의 검증 도구로 같은 스냅샷을 덤프·복원한다. 여기에 `complex`, `complex_mapping`, `complex_source_profile`, `complex_area_type` 전체 해시와 현재 원천 키 목록을 기록한다. 감사 DB 덤프와 원문 사본도 백업한다. 격리된 별도 DB에서 `db/audit/complex_identity_v1.sql`을 적용하고, DSN을 `COMPLEX_IDENTITY_AUDIT_DSN`으로 전달해 `python -m scripts.identity.complex_identity_store <decisions.json>`을 실행한다.
 3. 운영 게시 도구와 기능 활성화는 별도 승인 후 추가한다. 사전 검증 버전·실행 ID·승인 이벤트를 고정하고, 게시 트랜잭션에서 양방향 유일성과 최신 충돌 유무를 다시 검사한다. 현재 확정 키를 수정하거나 재지정하는 대상은 게시에서 보류한다. 신규 L1 행에 원천 키, 볼 수 있는 근거 URI, 검토 이벤트, 규칙 버전을 기록한다. 제원1차의 전체 L2 및 L3·L4에는 별도 승인이 필요하다.
 4. 게시 직전과 직후의 단지별 호가 표본 수·중앙값·미관측일, 면적형 개수, MOLIT 연결 상태 및 거래 비교 표본 수를 비교한다. L1에서 KCR·REB 식별자를 연결해도 기존 호가 관측과 면적형은 같은 기준을 적용한다. L3·L4 게시가 없으므로 호가/실거래 괴리율이나 실거래 표본에는 직접 변화가 예상되지 않는다.
 5. 이상이 있으면 승인된 공개 기능을 중지하고 해당 게시 배치가 추가한 행만 감사 이벤트를 기준으로 유효 종료한다. 과거 확정 행과 원문, 실행 결과는 보존한다. 감사 DB만 철회하는 경우에는 별도 감사 저장소에서 덤프를 확보한 뒤 쓰기 권한을 회수하고 서비스를 분리한다. 전면 복구가 필요한 경우 검증 덤프를 별도 인스턴스에 복원해 이후 수집분과 원천 포인터를 대조한다.

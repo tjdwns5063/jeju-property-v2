@@ -5,7 +5,7 @@ This NEVER writes a CONFIRMED mapping. Exact name + city + dong + parcel
 and bidirectional uniqueness only establish a REVIEW CANDIDATE, not identity.
 
 Example:
-  python scripts/molit_mapping_candidates.py --out docs/molit_candidates.csv
+  python scripts/identity/molit_mapping_candidates.py --out docs/molit_candidates.csv
 """
 
 from __future__ import annotations
@@ -193,7 +193,7 @@ def main() -> None:
         help="suffix: additionally consider trailing building name, still REVIEW ONLY",
     )
     args = parser.parse_args()
-    root = Path(__file__).resolve().parents[1]
+    root = Path(__file__).resolve().parents[2]
     rows, summary = find_exact_candidates(
         *load_profiles(root), allow_address_suffix=args.address_mode == "suffix"
     )

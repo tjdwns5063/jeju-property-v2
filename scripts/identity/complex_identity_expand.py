@@ -5,12 +5,12 @@ import argparse
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from scripts.complex_identity_addresses import juso_records, verify_addresses
-from scripts.complex_identity_audit import build_bundle
-from scripts.complex_identity_inputs import read_json, road_name
-from scripts.complex_identity_snapshot import digest
-from scripts.complex_register_capture import OPS, write_json
-from scripts.complex_register_relations import build_registers
+from scripts.identity.complex_identity_addresses import juso_records, verify_addresses
+from scripts.identity.complex_identity_audit import build_bundle
+from scripts.identity.complex_identity_inputs import read_json, road_name
+from scripts.identity.complex_identity_snapshot import digest
+from scripts.identity.complex_register_capture import OPS, write_json
+from scripts.identity.complex_register_relations import build_registers
 
 
 def api_observations(out):
@@ -174,7 +174,7 @@ def verify_regression(previous, run):
 
 
 def main():
-    from scripts.complex_identity_expanded_report import render_expanded
+    from scripts.identity.complex_identity_expanded_report import render_expanded
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--capture", type=Path, required=True)

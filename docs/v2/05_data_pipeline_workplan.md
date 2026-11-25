@@ -53,7 +53,7 @@
 
 ## P1. 비교 가능한 표본을 다시 찾는다
 
-**입력.** KCR run 56과 2026-11-21 KST 기준 국토부 게시본. 호가는 그날의 매매 광고, 거래는 기준일 포함 직전 90일의 계약이다. 기존 [후보 생성 함수](../../scripts/molit_mapping_candidates.py), [호가 분류 함수](../../backend/app/domain/asking.py), [기간·면적·표본 규칙](../../backend/app/domain/rules.py), [비교 API](../../backend/app/api/v2_prices.py)를 읽는다.
+**입력.** KCR run 56과 2026-11-21 KST 기준 국토부 게시본. 호가는 그날의 매매 광고, 거래는 기준일 포함 직전 90일의 계약이다. 기존 [후보 생성 함수](../../scripts/identity/molit_mapping_candidates.py), [호가 분류 함수](../../backend/app/domain/asking.py), [기간·면적·표본 규칙](../../backend/app/domain/rules.py), [비교 API](../../backend/app/api/v2_prices.py)를 읽는다.
 
 1. 기준일의 완료 run이 56인지 확인한다. 당시 국토부 지역·월별 게시 스냅샷 ID를 확보하고 KCR 단지 프로필, 면적표, 판정 코드·정책 버전도 고정한다. 후보 생성에는 전체 계약월의 단지 프로필을 쓰고, 거래 표본 선정에만 90일을 적용한다. 기존 스크립트의 `load_profiles`와 거래 뷰는 현재 포인터를 읽는다. 이후 시점에서 재현할 때에는 보존된 원천·백업으로 당시 입력을 구성해 `find_exact_candidates`에 전달한다. 과거 면적표·포인터를 입증할 수 없는 경우 해당 입력을 명시하고 결과를 ‘현재 자료로 재구성’으로 표시한다.
 2. `classify_run(conn, 56)` 결과에서 매매를 선택하고 `exclusion_reason is None`인 광고를 단지·원천 면적형 ID로 묶는다. 관측 당시 단지·면적형 ID와 증거 등급을 사용한다. 원 단위 가격과 제곱미터는 정밀도를 유지한다.

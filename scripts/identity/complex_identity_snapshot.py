@@ -12,9 +12,9 @@ from bs4 import BeautifulSoup, SoupStrainer
 
 from backend.app.domain.complex_identity import SourceState
 from collectors.kcr_parsers import parse_kcr_complex_html
-from scripts.molit_mapping_candidates import find_password
+from scripts.identity.molit_mapping_candidates import find_password
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def digest(data):

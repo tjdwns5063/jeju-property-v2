@@ -3,9 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from scripts.complex_identity_inputs import read_json
-from scripts.complex_identity_v2 import DATE, catalogs, evaluate, load_cases
-from scripts.complex_identity_v2_rules import compare, decide, inspect_roster
+from scripts.identity.complex_identity_inputs import read_json
+from scripts.identity.complex_identity_v2 import DATE, catalogs, evaluate, load_cases
+from scripts.identity.complex_identity_v2_rules import compare, decide, inspect_roster
 
 ROOT = Path(__file__).resolve().parents[1] / "artifacts"
 

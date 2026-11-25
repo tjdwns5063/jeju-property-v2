@@ -1,7 +1,7 @@
 """Render the complete offline report and the frozen run summary."""
 from pathlib import Path
 
-from scripts.complex_identity_v2 import encode
+from scripts.identity.complex_identity_v2 import encode
 
 STATES = {
     "FULL_SCOPE": "전체 범위 확정",

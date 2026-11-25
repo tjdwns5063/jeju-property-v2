@@ -1,0 +1,10 @@
+*
+!Dockerfile
+!README.md
+!pyproject.toml
+!app/
+!app/**
+**/__pycache__/
+**/.DS_Store
+**/*.pyc
+**/*.before_*

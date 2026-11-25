@@ -7,10 +7,10 @@ from dataclasses import asdict
 from pathlib import Path
 
 from backend.app.domain.complex_identity import RULE_VERSION, Status, adjudicate
-from scripts.complex_identity_inputs import csv_rows, normalize, read_json
-from scripts.complex_identity_report import render
-from scripts.complex_identity_snapshot import digest
-from scripts.complex_identity_store import serialized
+from scripts.identity.complex_identity_inputs import csv_rows, normalize, read_json
+from scripts.identity.complex_identity_report import render
+from scripts.identity.complex_identity_snapshot import digest
+from scripts.identity.complex_identity_store import serialized
 
 
 def build_bundle(capture, baseline_path, expansion=None):

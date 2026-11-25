@@ -6,9 +6,9 @@ import pytest
 from backend.app.domain.complex_identity import (
     Building, Candidate, Case, Mapping, SourceState, Status, adjudicate,
 )
-from scripts.complex_identity_audit import build_bundle
-from scripts.complex_identity_snapshot import source_claim
-from scripts.complex_identity_store import serialized
+from scripts.identity.complex_identity_audit import build_bundle
+from scripts.identity.complex_identity_snapshot import source_claim
+from scripts.identity.complex_identity_store import serialized
 
 LOT = "50110-13700-0-1000-0000"
 OTHER = "50110-13700-0-1000-0001"
@@ -181,7 +181,7 @@ def test_postgres_retry_and_rule_version_share_evidence():
     import os
     from uuid import uuid4
 
-    from scripts.complex_identity_store import digest, store
+    from scripts.identity.complex_identity_store import digest, store
 
     dsn = os.environ.get("COMPLEX_IDENTITY_AUDIT_TEST_DSN")
     if not dsn:

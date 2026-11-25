@@ -2,7 +2,7 @@ from decimal import Decimal
 
 from backend.app.domain.official_listing_match import OfferClues, OfficialComplex, OfficialListingMatcher
 from collectors.kcr_parsers import listing_complex_name, parse_listing_match_fields
-from scripts.official_listing_trial import detail_clues, parse_address
+from scripts.official_listings.official_listing_trial import detail_clues, parse_address
 
 
 ADDRESS = "lot:50110-12200-0-0123-0004"

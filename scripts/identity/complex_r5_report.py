@@ -6,10 +6,10 @@ import os
 import sqlite3
 from tempfile import NamedTemporaryFile
 
-from scripts.complex_identity_report import REASONS as V1_REASONS, badge, h, reason, relative, table
-from scripts.complex_identity_store import serialized
-from scripts.complex_register_capture import write_json
-from scripts.complex_r5_experiment import CONFIRMED, DWELLINGS, FINDINGS, VERSION, promoted
+from scripts.identity.complex_identity_report import REASONS as V1_REASONS, badge, h, reason, relative, table
+from scripts.identity.complex_identity_store import serialized
+from scripts.identity.complex_register_capture import write_json
+from scripts.identity.complex_r5_experiment import CONFIRMED, DWELLINGS, FINDINGS, VERSION, promoted
 
 REASONS = {
     "UNRESOLVED_DECISIVE_CONFLICT": "결정 근거 충돌",
@@ -423,7 +423,7 @@ R2·R3를 통과한 공식 후보의 V1 R5 결과를 집계했다. 한 단지에
 
 ```sh
 root=artifacts/complex-r5-20261122
-.venv/bin/python -m scripts.complex_r5_experiment \\
+.venv/bin/python -m scripts.identity.complex_r5_experiment \\
   --capture artifacts/complex-boundary-20261122 \\
   --baseline artifacts/complex-identity-v1-20261122/baseline.json \\
   --expanded artifacts/complex-identity-expanded-20261122 \\

@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 
-from scripts.complex_identity_snapshot import digest
+from scripts.identity.complex_identity_snapshot import digest
 
 
 def serialized(value):

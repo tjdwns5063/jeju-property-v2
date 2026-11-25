@@ -10,8 +10,8 @@ from pathlib import Path
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
-from scripts.complex_register_capture import FIELDS, OPS, PARCEL, parcel_key, write_json
-from scripts.complex_identity_snapshot import digest
+from scripts.identity.complex_register_capture import FIELDS, OPS, PARCEL, parcel_key, write_json
+from scripts.identity.complex_identity_snapshot import digest
 
 
 COLUMNS = {

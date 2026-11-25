@@ -10,10 +10,10 @@ import re
 import psycopg
 from psycopg.rows import dict_row
 
-from scripts.molit_mapping_candidates import find_password
+from scripts.identity.molit_mapping_candidates import find_password
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 HASH = re.compile(r"[a-f0-9]{64}")
 OFFICIAL_ID = re.compile(r"[0-9]{14}")
 OFFER_ID = re.compile(r"[0-9]{1,18}")
