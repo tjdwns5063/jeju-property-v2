@@ -43,7 +43,7 @@ def classify_runs(conn, run_ids: list[int], *, source_complex_id: str | None = N
           AND r.provider='KCR' AND r.kind='LIST_COLLECTION' AND r.finished_at IS NOT NULL AS complete_run,
         (r.scope_json->'duplicate_audit'->>'conflicting_offer_count') IS NOT NULL AS duplicate_audited,
         COALESCE((r.scope_json->'duplicate_audit'->>'conflicting_offer_count')::int, 0) <> 0 AS duplicate_conflict
-      FROM v2.listing_observation o JOIN v2.listing l ON l.id=o.listing_id
+      FROM v2.listing_observation_area_quality o JOIN v2.listing l ON l.id=o.listing_id
       JOIN v2.crawl_run r ON r.id=o.run_id WHERE o.run_id=ANY(%s::bigint[])
         AND (%s::text IS NULL OR o.source_complex_id=%s)
         AND (%s::bigint[] IS NULL OR o.listing_id=ANY(%s::bigint[]))
@@ -93,7 +93,7 @@ def classify_runs(conn, run_ids: list[int], *, source_complex_id: str | None = N
         row['evidence_reason'] = 'HISTORICAL_ID_CONFLICT' if grade != decision.grade else decision.reason
         row['exclusion_reason'] = asking_exclusion_reason(
             evidence_grade=grade, complex_exists=row['complex_exists'], source_area_id=row['source_area_id'],
-            area_matches=row['area_matches'], area_status=row['area_status'], area_consistent=row['area_consistent'],
+            area_matches=row['area_matches'], area_status=row['effective_area_status'], area_consistent=row['area_consistent'],
             trade_type=row['trade_type'], price_provenance=row['price_provenance'],
             price_parse_status=row['price_parse_status'], amount_krw=row['price_amount_krw'],
             complete_run=bool(row['complete_run']), duplicate_conflict=bool(row['duplicate_conflict']),

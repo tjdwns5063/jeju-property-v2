@@ -34,11 +34,12 @@ def fake_connection():
 
 
 def test_three_apis_use_the_same_included_observations(monkeypatch):
-    rows = [dict(price_amount_krw=300, exclusion_reason=None, source_complex_id='100', source_area_id='a'),
-            dict(price_amount_krw=100, exclusion_reason='SOURCE_UNVERIFIED', source_complex_id='100', source_area_id='b')]
+    rows = [dict(run_id=51, price_amount_krw=300, exclusion_reason=None, source_complex_id='100', source_area_id='a'),
+            dict(run_id=51, price_amount_krw=100, exclusion_reason='SOURCE_UNVERIFIED', source_complex_id='100', source_area_id='b')]
     for module in (main, v2_prices):
         monkeypatch.setattr(module, 'connection', fake_connection)
         monkeypatch.setattr(module, 'classify_run', lambda conn, run, **kwargs: rows)
+        monkeypatch.setattr(module, 'classify_runs', lambda conn, runs, **kwargs: rows)
         monkeypatch.setattr(module, 'select_area', lambda *args: 'a')
     client = TestClient(app)
     daily = client.get('/api/v2/complexes/kcr/100/asking-days?area_m2=84.9&days=1').json()

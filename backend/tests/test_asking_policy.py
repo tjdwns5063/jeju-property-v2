@@ -40,6 +40,7 @@ def test_area_price_and_run_rules():
     for change, reason in [({'source_area_id':None}, 'AREA_UNVERIFIED'),
                            ({'area_matches':2}, 'AREA_UNVERIFIED'),
                            ({'area_status':None}, 'AREA_UNVERIFIED'),
+                           ({'area_status':'CARD_AREA_CONFLICT'}, 'CARD_AREA_CONFLICT'),
                            ({'area_consistent':False}, 'AREA_UNVERIFIED'),
                            ({'trade_type':None}, 'NOT_SALE'),
                            ({'amount_krw':None}, 'INVALID_ASKING_PRICE'),
@@ -98,11 +99,11 @@ def test_current_listing_change_does_not_rewrite_historical_observation():
     class DB:
         def __init__(self, current): self.current = current
         def execute(self, sql, params):
-            if 'FROM v2.listing_observation o JOIN' in sql:
+            if 'FROM v2.listing_observation_area_quality o JOIN' in sql:
                 assert 'l.source_complex_id' not in sql
                 return Cursor([dict(listing_id=1, source_offer_id='123', legacy_raw_id='raw',
                     source_complex_id='456', source_area_id='9', observed_at=NOW,
-                    area_status='VERIFIED', trade_type='매매', price_provenance='SOURCE_PARSED',
+                    effective_area_status='VERIFIED', trade_type='매매', price_provenance='SOURCE_PARSED',
                     price_parse_status='PARSED', price_amount_krw=100, complex_exists=True,
                     area_matches=1, area_consistent=True, history_conflict=False,
                     complete_run=True, duplicate_audited=True, duplicate_conflict=False)])
@@ -122,10 +123,10 @@ def test_duplicate_legacy_payloads_do_not_multiply_observations():
         def fetchall(self): return self.rows
     class DB:
         def execute(self, sql, params):
-            if 'FROM v2.listing_observation o JOIN' in sql:
+            if 'FROM v2.listing_observation_area_quality o JOIN' in sql:
                 return Cursor([dict(listing_id=1, source_offer_id='123', legacy_raw_id='raw',
                     source_complex_id='456', source_area_id='9', observed_at=NOW,
-                    area_status='VERIFIED', trade_type='매매', price_provenance='SOURCE_PARSED',
+                    effective_area_status='VERIFIED', trade_type='매매', price_provenance='SOURCE_PARSED',
                     price_parse_status='PARSED', price_amount_krw=100, complex_exists=True,
                     area_matches=1, area_consistent=True, history_conflict=False,
                     complete_run=True, duplicate_audited=True, duplicate_conflict=False)])

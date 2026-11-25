@@ -59,7 +59,7 @@ ASKING_HISTORY = f"""
                     ELSE parts[1]::bigint * 100000000 + coalesce(parts[2]::bigint, 0) * 10000
                          + coalesce(parts[3]::bigint, 0) * 10000 END AS price_amount_krw
         FROM daily d
-        JOIN v2.listing_observation o ON o.run_id = d.run_id
+        JOIN v2.listing_observation_area_quality o ON o.run_id = d.run_id
         JOIN v2.listing l ON l.id = o.listing_id AND l.provider = 'KCR'
         LEFT JOIN v2.official_listing_mapping m
           ON (o.run_id, o.listing_id, o.raw_payload_id)
@@ -73,7 +73,7 @@ ASKING_HISTORY = f"""
           SELECT regexp_match(regexp_replace(o.raw_price, '[[:space:],]', '', 'g'),
                               '^(?:([0-9]{{1,7}})억(?:([0-9]{{1,4}})만)?|([0-9]{{1,7}})만)원?$') AS parts
         ) price
-        WHERE o.area_status = 'VERIFIED' AND o.exclusive_area_m2 > 0
+        WHERE o.effective_area_status = 'VERIFIED' AND o.exclusive_area_m2 > 0
           AND (m.decision = 'LINKED' OR (m.decision IS NULL AND x.official_id IS NOT NULL))
           AND (
             (d.legacy_batch_id IS NULL AND o.trade_type = '매매'

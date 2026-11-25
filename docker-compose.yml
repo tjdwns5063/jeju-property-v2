@@ -31,6 +31,12 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      - type: bind
+        source: ./db/migrations/0008_card_area_quality.sql
+        target: /docker-entrypoint-initdb.d/0008_card_area_quality.sql
+        read_only: true
+        bind:
+          create_host_path: false
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U jeju_v2 -d jeju_property_v2"]
       interval: 5s

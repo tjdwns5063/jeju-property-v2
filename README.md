@@ -25,7 +25,7 @@ docker compose ps
 ```
 
 대시보드는 http://127.0.0.1:5174/ 에서 열고, API와 DB 연결은 http://127.0.0.1:8001/ready 에서 확인합니다.
-새 DB 볼륨은 0005까지 포함한 기준 스키마와 0006·0007로 초기화됩니다. 기존 볼륨에는 초기화 SQL이 자동 적용되지 않습니다.
+새 DB 볼륨은 0005까지 포함한 기준 스키마와 0006~0008로 초기화됩니다. 기존 볼륨에는 초기화 SQL이 자동 적용되지 않습니다.
 
 ## 수집 서비스 실행
 
@@ -39,3 +39,5 @@ docker compose -f docker-compose.yml -f docker-compose.collectors.yml -f docker-
 ```
 
 [프런트엔드 로컬 개발](frontend/README.md) · [상세 HTML 조사](docs/KCR_HTML_AUDIT.md) · [운영 복구](docs/v2/06_operations_recovery.md) · [공적 매물 검토](docs/v2/09_official_listing_match_trial.md)
+
+[수집·정제·공식 단지 연결 점검과 처리 현황](docs/v2/10_collection_and_linkage_audit.md)
