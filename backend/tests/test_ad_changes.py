@@ -5,12 +5,24 @@ import os
 import pytest
 
 from app.db import connection
-from app.domain.ad_changes import _transition, analyze_day
+from app.domain.ad_changes import _groups, _transition, analyze_day
 
 
 def sale(amount):
     return {'trade_type': '매매', 'price_amount_krw': amount,
             'price_parse_status': 'PARSED', 'price_provenance': 'SOURCE_PARSED'}
+
+
+def test_conflicting_card_keeps_complex_inventory_without_verified_area():
+    verified = dict(source_complex_id='1037892', source_area_id='10171561',
+                    area_status='VERIFIED', effective_area_status='VERIFIED',
+                    evidence_grade='DIRECT_SOURCE_VERIFIED', complex_exists=True,
+                    area_matches=1, area_consistent=True)
+    rows = {'consistent': verified, 'conflict': dict(verified, effective_area_status='CARD_AREA_CONFLICT')}
+    groups = _groups(rows, {})
+    assert groups['COMPLEX', '1037892'] == rows
+    assert set(groups['AREA', '1037892', '10171561']) == {'consistent'}
+    assert set(groups['AREA', '1037892', None]) == {'conflict'}
 
 
 def test_median_effect_and_group_membership():

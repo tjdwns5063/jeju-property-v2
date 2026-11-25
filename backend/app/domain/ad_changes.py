@@ -7,7 +7,7 @@ from .asking import classify_run
 from .rules import median_krw
 
 DAY = timedelta(days=1)
-POLICY = 'kcr-ad-changes-1'
+POLICY = 'kcr-ad-changes-2'
 
 
 def _percent(delta, base):
@@ -40,7 +40,7 @@ def _groups(rows, regions):
                    and row['complex_exists'])
         complex_id = row['source_complex_id'] if trusted else None
         area_id = (row['source_area_id'] if trusted and row['area_matches'] == 1
-                   and row['area_status'] == 'VERIFIED' and row['area_consistent'] else None)
+                   and row['effective_area_status'] == 'VERIFIED' and row['area_consistent'] else None)
         groups[('COMPLEX', complex_id)][key] = row
         if complex_id is not None:
             groups[('AREA', complex_id, area_id)][key] = row

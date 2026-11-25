@@ -244,11 +244,11 @@ def asking_availability() -> dict:
                 SELECT d.day, d.run_id, o.source_complex_id, o.source_area_id, o.listing_id
                 FROM v2.daily_complete_list_run d
                 JOIN v2.crawl_run r ON r.id=d.run_id
-                JOIN v2.listing_observation o ON o.run_id=d.run_id
+                JOIN v2.listing_observation_area_quality o ON o.run_id=d.run_id
                 WHERE d.day BETWEEN %s AND %s
                   AND (r.scope_json->'duplicate_audit'->>'conflicting_offer_count')::int = 0
                   AND o.source_complex_id IS NOT NULL AND o.source_area_id IS NOT NULL
-                  AND o.area_status='VERIFIED' AND o.trade_type='매매'
+                  AND o.effective_area_status='VERIFIED' AND o.trade_type='매매'
                   AND o.price_provenance='SOURCE_PARSED' AND o.price_parse_status='PARSED'
                   AND o.price_amount_krw>0
                 ORDER BY d.day DESC, d.run_id, o.listing_id
