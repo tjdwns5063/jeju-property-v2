@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from backend.app.domain.official_listing_match import OfferClues, OfficialComplex, OfficialListingMatcher
+from backend.app.domain.official_listing_match import RegisterBuilding, OfferClues, OfficialComplex, OfficialListingMatcher
 from collectors.kcr_parsers import listing_complex_name, parse_listing_match_fields
 from scripts.official_listings.official_listing_trial import detail_clues, parse_address
 
@@ -35,7 +35,7 @@ def test_shared_address_requires_positive_building_evidence():
     two = OfficialComplex("2", "삼부", addresses={ADDRESS}, buildings={"201동"}, complete_buildings=True)
     matcher = OfficialListingMatcher([two, one])
     assert matcher.decide(OfferClues("삼부", frozenset({ADDRESS})))["status"] == "REVIEW"
-    assert matcher.decide(OfferClues("삼부", frozenset({ADDRESS}), building="201동"))["official_id"] == "2"
+    assert matcher.decide(OfferClues("삼부", frozenset({ADDRESS}), building="201동"))["status"] == "REVIEW"
     one.complete_buildings = False
     assert matcher.decide(OfferClues("삼부", frozenset({ADDRESS}), building="201동"))["status"] == "REVIEW"
 
@@ -44,6 +44,8 @@ def test_unique_address_building_and_area_match_without_name():
     one = OfficialComplex("1", "공식 명칭", addresses={ADDRESS}, buildings={"101동"},
                           areas={Decimal("84.95")}, complete_buildings=True, complete_areas=True)
     offer = OfferClues("광고 별칭", frozenset({ADDRESS}), building="101동", exclusive_area=Decimal("84.95"))
+    assert OfficialListingMatcher([one]).decide(offer)["official_id"] is None
+    one.titles["a"] = RegisterBuilding("a", "101동", frozenset({ADDRESS}), frozenset({Decimal("84.90")}), True)
     decision = OfficialListingMatcher([one]).decide(offer)
     assert decision["official_id"] == "1"
     assert decision["reason"] == "ADDRESS_BUILDING_AND_AREA"
@@ -73,3 +75,20 @@ def test_detail_uses_explicit_fields_and_preserves_decimal_precision():
     assert parse_address("제주시 노형동 123", CODES, require_city=True)[0] != ADDRESS
     assert parse_address("서귀포시 신대로 1", CODES, require_city=True) == (None, None)
     assert detail_clues(html, dict(row, area_status="VERIFIED", exclusive_area_m2=Decimal("59")), CODES).conflict
+
+
+def test_register_pair_uses_one_identified_building():
+    address = frozenset({ADDRESS})
+    offer = OfferClues("단지", address, building="101동", exclusive_area=Decimal("84"))
+    c = OfficialComplex("1", "단지", addresses=set(address), buildings={"101동","102동"},
+                        areas={Decimal("59"), Decimal("84")})
+    matcher = OfficialListingMatcher([c])
+    c.titles["a"] = RegisterBuilding("a", "101동", address, frozenset({Decimal("59")}), True)
+    c.titles["b"] = RegisterBuilding("b", "102동", address, frozenset({Decimal("84")}), True)
+    assert matcher.decide(offer)["reason"] == "REGISTER_CONFLICT"
+    c.titles["a"] = RegisterBuilding("a", "101동", address, frozenset(), False)
+    assert matcher.decide(offer)["reason"] == "BUILDING_EVIDENCE_INCOMPLETE"
+    c.titles["a"] = RegisterBuilding("a", "101동", address, frozenset({Decimal("84.05")}), True)
+    assert matcher.decide(offer)["candidates"][0]["title_id"] == "a"
+    c.titles["c"] = RegisterBuilding("c", "101동", address, frozenset({Decimal("84")}), True)
+    assert matcher.decide(offer)["candidates"][0]["area"] == "AMBIGUOUS_BUILDING"

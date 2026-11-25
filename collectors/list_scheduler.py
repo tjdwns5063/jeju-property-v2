@@ -15,6 +15,13 @@ def run_collection():
         print(f'[{datetime.now().isoformat(timespec="seconds")}] V2 목록 수집 완료', flush=True)
     except subprocess.CalledProcessError as exc:
         print(f'[{datetime.now().isoformat(timespec="seconds")}] V2 목록 수집 실패: 종료코드 {exc.returncode}', flush=True)
+        return
+    if os.getenv('OFFICIAL_DAILY_REVIEW_ENABLED') == 'YES':
+        try:
+            subprocess.run([sys.executable, '-u', '-m', 'scripts.official_listings.daily_review',
+                            '--day', datetime.now().date().isoformat(), '--apply'], check=True)
+        except subprocess.CalledProcessError as exc:
+            print(f'공식 판정 실패: 종료코드 {exc.returncode}', flush=True)
 
 
 def run_transactions():

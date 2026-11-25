@@ -29,6 +29,7 @@ services:
       PGPASSWORD: ${V2_DB_PASSWORD:?Set V2_DB_PASSWORD in .env}
       V2_COLLECTOR_WRITE_ENABLED: "YES"
       V2_LIST_LOCK_FILE: /run/v2-list-lock/collection.lock
+      OFFICIAL_DAILY_REVIEW_ENABLED: "YES"
       MOLIT_SCHEDULE_ENABLED: "YES"
       MOLIT_SPOOL_ROOT: /var/lib/v2-molit/spool
       MOLIT_LOCK_FILE: /var/lib/v2-molit/refresh.lock
@@ -36,6 +37,11 @@ services:
       TZ: Asia/Seoul
     volumes:
       - v2_list_lock:/run/v2-list-lock
+      - ./backend/app:/srv/backend/app:ro
+      - ./scripts:/srv/scripts:ro
+      - ./artifacts/complex-boundary-20261122/raw:/srv/artifacts/complex-boundary-20261122/raw:ro
+      - ./artifacts/complex-identity-v2-20261122/decisions.json:/srv/artifacts/complex-identity-v2-20261122/decisions.json:ro
+      - ./artifacts/official-listing-review-20261122/summary.json:/srv/artifacts/official-listing-review-20261122/summary.json:ro
       - v2_molit_spool:/var/lib/v2-molit
       - ${MOLIT_SPOOL_HOST_DIR:-${HOME}/Library/Application Support/jeju-property-v2/molit-spool}:/var/lib/v2-molit/spool
     depends_on:

@@ -407,12 +407,24 @@ async function showDay(day) {
 }
 function renderComparison(data, area) {
   $('price-summary').innerHTML = `<p>최근 정상 수집일 ${esc(data.reference_date || '없음')}</p><strong>${money(data.asking.median_krw)}</strong><p>통계 포함 ${number(data.asking.sample_count)}건</p>`;
-  if (!['CONFIRMED', 'GRAPH_LINKED', 'OFFICIAL_LINKED'].includes(data.mapping.status)) { $('comparison').innerHTML = '<strong>실거래 단지 연결 검증 필요</strong><p><a href="#molit-panel">국토교통부 실거래 별도 조회</a></p>'; return; }
-  const graph = data.mapping.status === 'GRAPH_LINKED';
-  const description = graph ? '그래프 기반 실거래 연결' :
-    official ? '공적 단지 실거래' : '실거래 확정 연결';
-  const sources = graph ? '<p class="muted">실거래 ID ' + data.mapping.graph_source_keys.map(key => esc(key.apt_seq)).join(', ') + '</p>' : '';
+  const mapping = data.mapping;
+  const descriptions = {
+    CONFIRMED: '국토부 단지번호 확정 연결',
+    ADDRESS_NAME_MATCH: '법정동·지번·단지명 일치',
+    UNMAPPED: '실거래 연결 근거 없음',
+    GRAPH_LINKED: '그래프 기반 실거래 연결'
+  };
+  const description = descriptions[mapping.status] || '실거래 단지 연결 검증 필요';
+  const keys = mapping.source_keys || mapping.graph_source_keys || [];
+  const identifiers = keys.map(key => [key.region_code, key.apt_seq].filter(Boolean).map(esc).join(' / '));
+  const counts = mapping.total_transaction_count == null ? '' :
+    `<p>전체 유효 거래 ${number(mapping.total_transaction_count)}건 · 선택 조건 ${number(mapping.selected_transaction_count)}건</p>`;
+  const empty = {NO_LINK_EVIDENCE: '연결된 실거래 단지가 없습니다.', NO_VALID_TRANSACTIONS: '확정 단지번호에 유효 거래가 없습니다.',
+    NO_TRANSACTIONS_IN_SELECTION: '선택한 기간·면적에 거래가 없습니다.'}[mapping.empty_reason];
+  const sources = (identifiers.length ? `<p>실거래 ID ${identifiers.join(', ')}</p>` : '') + counts +
+    (empty ? `<p>${empty}</p>` : '');
   const status = {
+    NO_CONFIRMED_MOLIT_MAPPING: '괴리율은 국토부 단지번호 확정 연결 시 제공합니다.',
     COMPARABLE: '가격 비교 가능',
     SELECT_AREA_FOR_COMPARISON: '전용면적을 선택하면 같은 면적끼리 비교할 수 있습니다.',
     NO_COMPLETE_LIST_RUN_ON_DATE: '기준일 수집 자료 없음',

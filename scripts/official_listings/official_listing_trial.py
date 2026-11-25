@@ -13,7 +13,7 @@ import unicodedata
 
 from backend.app.db import connection
 from backend.app.domain.official_listing_match import (
-    AREA_TOLERANCE, POLICY, OfferClues, OfficialComplex, OfficialListingMatcher, building_key,
+    AREA_TOLERANCE, POLICY, OfferClues, OfficialComplex, RegisterBuilding, OfficialListingMatcher, building_key,
 )
 from collectors.kcr_parsers import listing_complex_name, parse_listing_match_fields
 from scripts.identity.complex_identity_addresses import legal_codes, lot_key
@@ -131,6 +131,17 @@ def load_catalog(raw, cases, codes):
                     complex_.aliases.add(title["name"])
                 if label := building_key(title["dong"]):
                     complex_.buildings.add(label)
+                    addresses = {"lot:" + p for p in [title["parcel"], *title["attached"]] if p}
+                    road, _ = parse_address(title["road"], codes, require_city=False)
+                    if road:
+                        addresses.add(road)
+                    distribution = title["private_area_distribution"]
+                    households = title["register_households"]
+                    complex_.titles[title["title_id"]] = RegisterBuilding(
+                        title["title_id"], label, frozenset(addresses),
+                        frozenset(Decimal(a) for a, n in distribution if n > 0),
+                        bool(households and sum(n for _, n in distribution) == households),
+                    )
                 complex_.areas.update(Decimal(area) for area, _ in title["private_area_distribution"])
             if titles and all(building_key(title["dong"]) for title in titles):
                 complex_.complete_buildings = True

@@ -8,7 +8,7 @@ import re
 import unicodedata
 
 
-POLICY = "official-listing-match-v3"
+POLICY = "official-listing-match-v4"
 AREA_TOLERANCE = Decimal("0.05")
 BUILDING_SUFFIX = re.compile(r"(?:\s+\d{1,4}동|\s*\(\d{1,4}동\))$")
 
@@ -37,6 +37,15 @@ def name_similarity(left: str, right: str) -> int:
     return 200 * len(a & b) // (len(a) + len(b)) if a and b else 0
 
 
+@dataclass(frozen=True)
+class RegisterBuilding:
+    title_id: str
+    dong: str
+    addresses: frozenset[str]
+    areas: frozenset[Decimal]
+    complete: bool
+
+
 @dataclass
 class OfficialComplex:
     official_id: str
@@ -48,6 +57,7 @@ class OfficialComplex:
     areas: set[Decimal] = field(default_factory=set)
     complete_buildings: bool = False
     complete_areas: bool = False
+    titles: dict[str, RegisterBuilding] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -110,21 +120,37 @@ class OfficialListingMatcher:
                 abs(area - offer.exclusive_area) <= AREA_TOLERANCE for area in c.areas)
             area = "MATCH" if exact_area else (
                 "CONFLICT" if offer.exclusive_area is not None and c.complete_areas else "UNKNOWN")
-            scored.append(dict(official_id=oid, name_similarity=similarity, building=dong, area=area))
+            title_id = None
+            matched_areas = []
+            if building and offer.exclusive_area is not None and address_groups and c.titles:
+                titles = [t for t in c.titles.values() if t.dong == building
+                          and offer.addresses.issubset(t.addresses)]
+                if len(titles) == 1:
+                    title = titles[0]
+                    hits = sorted(a for a in title.areas if abs(a - offer.exclusive_area) <= AREA_TOLERANCE)
+                    title_id = title.title_id
+                    if hits:
+                        area, matched_areas = "MATCH", [str(a) for a in hits]
+                    else:
+                        area = "CONFLICT" if title.complete else "UNVERIFIED_BUILDING_AREA"
+                else:
+                    area = "AMBIGUOUS_BUILDING" if titles else "NO_BUILDING_EVIDENCE"
+            scored.append(dict(official_id=oid, name_similarity=similarity, building=dong, area=area,
+                               title_id=title_id, matched_areas=matched_areas))
         scored.sort(key=lambda c: (-c["name_similarity"], c["official_id"]))
         if not scored:
             return result("HELD", "INSUFFICIENT_EVIDENCE")
         if not address_groups:
             return result("REVIEW", "NO_EXACT_ADDRESS", scored)
-        viable = [c for c in scored if c["building"] != "CONFLICT" and c["area"] != "CONFLICT"]
+        viable = [c for c in scored if c["building"] != "CONFLICT" and c["area"] in ("MATCH", "UNKNOWN")]
         if not viable:
-            return result("HELD", "REGISTER_CONFLICT", scored)
-        if len(scored) == 1 and scored[0]["building"] == scored[0]["area"] == "MATCH":
+            return result("HELD", "REGISTER_CONFLICT" if all(c["area"] == "CONFLICT" or c["building"] == "CONFLICT" for c in scored) else "BUILDING_EVIDENCE_INCOMPLETE", scored)
+        if len(scored) == 1 and scored[0]["matched_areas"]:
             return result("MATCHED", "ADDRESS_BUILDING_AND_AREA", scored, scored[0]["official_id"])
         if len(viable) == 1 and viable[0]["name_similarity"] == 100:
             best = viable[0]
             # At a shared address, only a positive dong match can resolve a tie.
-            if len(scored) == 1 or (best["building"] == "MATCH" and all(
+            if len(scored) == 1 or (best["matched_areas"] and all(
                 c["building"] == "CONFLICT" for c in scored if c is not best
             )):
                 reason = "ADDRESS_AND_NAME" if len(scored) == 1 else "ADDRESS_NAME_AND_BUILDING"

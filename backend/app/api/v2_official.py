@@ -92,8 +92,7 @@ ASKING_HISTORY = f"""
 # Current region/month snapshots include the imported V1 history and newer
 # V2 refreshes. Keep the current snapshot's rows, including distinct trades
 # with identical display values.
-TRANSACTIONS = """
-    WITH confirmed AS (
+CONFIRMED_KEYS = """
         SELECT molit.scope_key, molit.identifier_value
         FROM v2.complex_mapping reb
         JOIN v2.complex_mapping molit ON molit.complex_id = reb.complex_id
@@ -102,7 +101,10 @@ TRANSACTIONS = """
           AND reb.match_status = 'CONFIRMED' AND reb.valid_to IS NULL
           AND molit.provider = 'MOLIT' AND molit.identifier_type = 'APT_SEQ'
           AND molit.match_status = 'CONFIRMED' AND molit.valid_to IS NULL
-    )
+"""
+
+TRANSACTIONS = f"""
+    WITH confirmed AS ({CONFIRMED_KEYS})
     SELECT t.region_code, t.apt_seq, t.contract_date, t.exclu_use_ar, t.deal_amount_krw
     FROM v2.transaction_eligible_sale t
     WHERE t.region_code = %(region)s AND nullif(btrim(t.apt_seq), '') IS NOT NULL
@@ -303,7 +305,9 @@ def official_comparison(official_id: OfficialId, area_m2: Area | None = None,
                         window_days: Annotated[int, Query(ge=1, le=366)] = 90,
                         as_of: date | None = None, all_history: bool = False) -> dict:
     with connection() as conn:
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         item = official_complex(conn, official_id)
+        confirmed = conn.execute(CONFIRMED_KEYS, {"official_id": official_id}).fetchall()
         trades = official_trades(conn, item)
         areas = asking_areas(conn, official_id) if area_m2 is not None else []
         trade_days = [row["contract_date"] for row in trades]
@@ -317,7 +321,7 @@ def official_comparison(official_id: OfficialId, area_m2: Area | None = None,
     result = compare_prices(
         has_complete_run=observed,
         asking=[row["price_amount_krw"] for row in rows],
-        confirmed_mapping_count=int(bool(trades)),
+        confirmed_mapping_count=len(confirmed),
         transactions=[row["deal_amount_krw"] for row in transactions],
     )
     if area_m2 is None:
@@ -326,7 +330,18 @@ def official_comparison(official_id: OfficialId, area_m2: Area | None = None,
         "complex": item,
         "reference_date": day.isoformat() if day is not None else None,
         "transaction_window_days": None if all_history else window_days,
-        "mapping": {"status": "OFFICIAL_LINKED" if trades else "UNMAPPED"},
+        "mapping": {
+            "status": "CONFIRMED" if confirmed else "ADDRESS_NAME_MATCH" if trades else "UNMAPPED",
+            "source_keys": [{"region_code": region, "apt_seq": seq} for region, seq in sorted(
+                {(r["scope_key"], r["identifier_value"]) for r in confirmed} or
+                {(r["region_code"], r["apt_seq"]) for r in trades})],
+            "address": item["address"],
+            "total_transaction_count": len(trades),
+            "selected_transaction_count": len(transactions),
+            "empty_reason": None if transactions else (
+                "NO_LINK_EVIDENCE" if not confirmed and not trades else
+                "NO_VALID_TRANSACTIONS" if not trades else "NO_TRANSACTIONS_IN_SELECTION"),
+        },
         "transaction_points": [
             {"date": contract_day.isoformat(), "amount_krw": str(amount), "sample_count": count}
             for (contract_day, amount), count in sorted(Counter(

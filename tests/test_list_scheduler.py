@@ -44,3 +44,19 @@ def test_transaction_job_uses_existing_scheduler_command(monkeypatch):
     monkeypatch.setattr(subprocess, 'run', lambda command, check: calls.append((command, check)))
     list_scheduler.run_transactions()
     assert calls == [([sys.executable, '-u', '-m', 'collectors.molit_refresh', '--spool-root', '/spool', '--lock-file', '/lock/refresh.lock'], True)]
+
+
+def test_daily_review_follows_successful_collection(monkeypatch, capsys):
+    calls = []
+    def run(command, check):
+        calls.append(command)
+        if command[3] == 'scripts.official_listings.daily_review':
+            raise subprocess.CalledProcessError(2, command)
+
+    monkeypatch.setenv('OFFICIAL_DAILY_REVIEW_ENABLED', 'YES')
+    monkeypatch.setattr(subprocess, 'run', run)
+    list_scheduler.run_collection()
+    assert [command[3] for command in calls] == ['collectors.kcr_crawling', 'scripts.official_listings.daily_review']
+    assert calls[1][-3:] == ['--day', datetime.now().date().isoformat(), '--apply']
+    output = capsys.readouterr().out
+    assert '목록 수집 완료' in output and '공식 판정 실패' in output

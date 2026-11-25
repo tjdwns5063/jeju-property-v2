@@ -6,6 +6,13 @@ from pathlib import Path
 TEMPLATE = Path(__file__).with_name("official_listing_review.html")
 
 
+def automatic_evidence(row, inputs):
+    candidate = next(c for c in row["candidates"] if c["official_id"] == row["official_id"])
+    return json.dumps(dict(reason=row["reason"], title_id=candidate.get("title_id"),
+                           register_areas=candidate.get("matched_areas", []), inputs=inputs),
+                      ensure_ascii=False, sort_keys=True)
+
+
 def write_review(directory, decisions, summary, basic_rows):
     catalog = []
     for _, row in basic_rows:
@@ -28,7 +35,7 @@ def write_review(directory, decisions, summary, basic_rows):
     automatic = dict(format="jeju-official-auto-v1", run_id=data["run_id"], policy=data["policy"],
                      source_sha256=data["source_sha256"], items=[
                          dict(offer_id=row["offer_id"], observation_payload_id=row["observation_payload_id"],
-                              official_id=row["official_id"], decision="LINKED", evidence=row["reason"])
+                              official_id=row["official_id"], decision="LINKED", evidence=automatic_evidence(row, summary["input_sha256"]))
                          for row in decisions if row["status"] == "MATCHED" and row["observation_payload_id"]
                      ])
     (directory / "automatic.json").write_text(
