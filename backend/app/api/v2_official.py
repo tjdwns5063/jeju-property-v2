@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException, Path, Query
 
 from .date_range import validate_start_date
 from ..db import connection
-from ..domain.price_response import compare_prices
+from ..domain.price_response import compare_official_prices
 from ..domain.rules import median_krw
 
 router = APIRouter(prefix="/api/v2", tags=["official-complexes"])
@@ -324,20 +324,18 @@ def official_comparison(official_id: OfficialId, area_m2: Area | None = None,
              if day is not None and not all_history else date.min)
     transactions = [row for row in trades if day is not None and start <= row["contract_date"] <= day
                     and (area_m2 is None or trade_area(row["exclu_use_ar"], areas) == area_m2)]
-    result = compare_prices(
-        has_complete_run=observed,
+    mapping_status = "CONFIRMED" if confirmed else "ADDRESS_NAME_MATCH" if trades else "UNMAPPED"
+    result = compare_official_prices(
+        has_complete_run=observed, mapping_status=mapping_status, all_areas=area_m2 is None,
         asking=[row["price_amount_krw"] for row in rows],
-        confirmed_mapping_count=len(confirmed),
         transactions=[row["deal_amount_krw"] for row in transactions],
     )
-    if area_m2 is None:
-        result.update(status="SELECT_AREA_FOR_COMPARISON", gap_percent=None)
     return {
         "complex": item,
         "reference_date": day.isoformat() if day is not None else None,
         "transaction_window_days": (day - start_date).days + 1 if start_date else (None if all_history else window_days),
         "mapping": {
-            "status": "CONFIRMED" if confirmed else "ADDRESS_NAME_MATCH" if trades else "UNMAPPED",
+            "status": mapping_status,
             "source_keys": [{"region_code": region, "apt_seq": seq} for region, seq in sorted(
                 {(r["scope_key"], r["identifier_value"]) for r in confirmed} or
                 {(r["region_code"], r["apt_seq"]) for r in trades})],

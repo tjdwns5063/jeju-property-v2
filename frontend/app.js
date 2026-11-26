@@ -255,7 +255,7 @@ async function loadAnalysis() {
     const daily = await api(`${base}/asking-days?${params}`);
     if (request !== state.request) return;
     renderDays(daily.days, comparison.transaction_points ?? [], allHistory, range);
-    renderComparison(comparison, area);
+    renderComparison(comparison);
   } catch (error) {
     if (request !== state.request) return;
     if (error.status === 409 && error.detail?.reason === 'AMBIGUOUS_AREA_TYPE') {
@@ -454,7 +454,7 @@ async function showDay(day) {
     renderListings();
   } catch (error) { if (request === state.request && selection === state.dayRequest) detail.textContent = error.message; }
 }
-function renderComparison(data, area) {
+function renderComparison(data) {
   $('price-summary').hidden = $('comparison-detail').hidden = false;
   const mapping = data.mapping;
   const descriptions = {
@@ -473,9 +473,10 @@ function renderComparison(data, area) {
   const sources = (identifiers.length ? `<p>실거래 ID ${identifiers.join(', ')}</p>` : '') + counts +
     (empty ? `<p>${empty}</p>` : '');
   const status = {
-    NO_CONFIRMED_MOLIT_MAPPING: '괴리율은 국토부 단지번호 확정 연결 시 제공합니다.',
+    NO_CONFIRMED_MOLIT_MAPPING: '연결된 국토부 실거래 없음',
+    NO_LINK_EVIDENCE: '비교할 실거래 단지를 찾지 못했습니다.',
+    NO_TRANSACTIONS_IN_SELECTION: empty || '선택 조건에 실거래가 없습니다.',
     COMPARABLE: '가격 비교 가능',
-    SELECT_AREA_FOR_COMPARISON: '전용면적을 선택하면 같은 면적끼리 비교할 수 있습니다.',
     NO_COMPLETE_LIST_RUN_ON_DATE: '기준일 수집 자료 없음',
     NO_VERIFIED_ASKING: '검증된 호가 없음',
     INSUFFICIENT_ASKING_SAMPLES: '호가 3건 미만',
@@ -484,12 +485,15 @@ function renderComparison(data, area) {
   }[data.status] || data.status;
   const period = state.range ? `${state.range.start} ~ ${state.range.end}` : data.transaction_window_days ? `최근 ${data.transaction_window_days}일` : '전체 기간';
   const tolerance = data.area_tolerance_m2 ? `<p>전용면적 허용 범위 ±${esc(data.area_tolerance_m2)}㎡</p>` : '';
+  const reasons = {ADDRESS_NAME_MATCH: '주소·단지명 일치', ALL_AREAS: '전체 면적 혼합', SMALL_SAMPLE: '표본 3건 미만'};
+  const estimated = data.status === 'ESTIMATED';
   const gap = data.gap_percent == null ? '—' :
-    Number(data.gap_percent).toLocaleString('ko-KR', {maximumFractionDigits: 1}) + '%';
+    Number(data.gap_percent).toLocaleString('ko-KR', {maximumFractionDigits: 1, signDisplay: 'exceptZero'}) + '%';
   const metrics = [
     ['호가 중앙값', money(data.asking.median_krw), `기준일 ${data.reference_date || '없음'} · ${number(data.asking.sample_count)}건`],
-    ['실거래 중앙값', area ? money(data.transactions.median_krw) : '—', `${period} · ${number(data.transactions.sample_count)}건`],
-    ['호가 괴리율', gap, status]
+    ['실거래 중앙값', money(data.transactions.median_krw), `${period} · ${number(data.transactions.sample_count)}건`],
+    [estimated ? '호가 괴리율 (참고)' : '호가 괴리율', gap,
+      estimated ? data.estimate_reasons.map(reason => reasons[reason]).join(' · ') : status]
   ];
   $('price-summary').innerHTML = metrics.map(([label, value, note]) =>
     `<div><span>${esc(label)}</span><strong>${esc(value)}</strong><small>${esc(note)}</small></div>`

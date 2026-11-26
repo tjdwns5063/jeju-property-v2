@@ -65,6 +65,10 @@ def gap_percent(asking: list[int], transactions: list[int]) -> Decimal | None:
         return None
     asking_median, transaction_median = median_krw(asking), median_krw(transactions)
     assert asking_median is not None and transaction_median is not None
+    return gap_from_medians(asking_median, transaction_median)
+
+
+def gap_from_medians(asking_median: Decimal, transaction_median: Decimal) -> Decimal | None:
     if transaction_median == 0:
         return None
     return (asking_median - transaction_median) / transaction_median * Decimal(100)

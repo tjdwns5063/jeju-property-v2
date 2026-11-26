@@ -1,4 +1,6 @@
-from app.domain.price_response import amount_summary, compare_prices, comparison_status
+import pytest
+
+from app.domain.price_response import amount_summary, compare_official_prices, compare_prices, comparison_status
 
 
 def test_gate_observation_day():
@@ -35,3 +37,18 @@ def test_amount_summary_no_floating_error():
                             confirmed_mapping_count=0, transactions=[])
     assert result['gap_percent'] is None
     assert result['asking']['sample_count'] == 1
+
+
+@pytest.mark.parametrize('mapping,all_areas,asking,sales,status,reasons,gap', [
+    ('ADDRESS_NAME_MATCH', False, [60]*3, [80]*3, 'ESTIMATED', ['ADDRESS_NAME_MATCH'], '-25'),
+    ('ADDRESS_NAME_MATCH', True, [80], [80], 'ESTIMATED', ['ADDRESS_NAME_MATCH', 'ALL_AREAS', 'SMALL_SAMPLE'], '0'),
+    ('CONFIRMED', False, [120], [100]*3, 'ESTIMATED', ['SMALL_SAMPLE'], '20'),
+    ('CONFIRMED', False, [120]*3, [100]*3, 'COMPARABLE', [], '20'),
+    ('ADDRESS_NAME_MATCH', False, [120], [], 'NO_TRANSACTIONS_IN_SELECTION', [], None),
+    ('UNMAPPED', False, [120], [], 'NO_LINK_EVIDENCE', [], None),
+    ('CONFIRMED', False, [], [100], 'NO_VERIFIED_ASKING', [], None),
+])
+def test_official_gap(mapping, all_areas, asking, sales, status, reasons, gap):
+    result = compare_official_prices(has_complete_run=True, mapping_status=mapping, all_areas=all_areas,
+                                     asking=asking, transactions=sales)
+    assert (result['status'], result['estimate_reasons'], result['gap_percent']) == (status, reasons, gap)

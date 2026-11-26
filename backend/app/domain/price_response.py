@@ -5,7 +5,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Sequence
 
-from .rules import MIN_SAMPLES_FOR_GAP, gap_percent, median_krw
+from .rules import MIN_SAMPLES_FOR_GAP, gap_from_medians, median_krw
 
 POLICY_VERSION = "v2-price-2026-11"
 
@@ -41,11 +41,40 @@ def compare_prices(*, has_complete_run: bool, asking: Sequence[int],
         confirmed_mapping_count=confirmed_mapping_count,
         transaction_count=len(transactions),
     )
+    return _price_response(status, asking, transactions, POLICY_VERSION)
+
+
+def compare_official_prices(*, has_complete_run: bool, mapping_status: str, all_areas: bool,
+                            asking: Sequence[int], transactions: Sequence[int]) -> dict:
+    estimate_reasons = []
+    if not has_complete_run:
+        status = "NO_COMPLETE_LIST_RUN_ON_DATE"
+    elif not asking:
+        status = "NO_VERIFIED_ASKING"
+    elif mapping_status == "UNMAPPED":
+        status = "NO_LINK_EVIDENCE"
+    elif not transactions:
+        status = "NO_TRANSACTIONS_IN_SELECTION"
+    else:
+        if mapping_status == "ADDRESS_NAME_MATCH":
+            estimate_reasons.append("ADDRESS_NAME_MATCH")
+        if all_areas:
+            estimate_reasons.append("ALL_AREAS")
+        if min(len(asking), len(transactions)) < MIN_SAMPLES_FOR_GAP:
+            estimate_reasons.append("SMALL_SAMPLE")
+        status = "ESTIMATED" if estimate_reasons else "COMPARABLE"
+    result = _price_response(status, asking, transactions, "official-gap-v2")
+    return {**result, "estimate_reasons": estimate_reasons}
+
+
+def _price_response(status: str, asking: Sequence[int], transactions: Sequence[int],
+                    policy_version: str) -> dict:
     asking_summary = amount_summary(asking)
     transaction_summary = amount_summary(transactions)
     gap: Decimal | None = None
-    if status == "COMPARABLE":
-        gap = gap_percent(list(asking), list(transactions))
+    if status in ("COMPARABLE", "ESTIMATED"):
+        gap = gap_from_medians(Decimal(asking_summary["median_krw"]),
+                               Decimal(transaction_summary["median_krw"]))
         if gap is None:
             status = "INVALID_TRANSACTION_MEDIAN"
     return {
@@ -53,5 +82,5 @@ def compare_prices(*, has_complete_run: bool, asking: Sequence[int],
         "asking": asking_summary,
         "transactions": transaction_summary,
         "gap_percent": format(gap.normalize(), "f") if gap is not None else None,
-        "policy_version": POLICY_VERSION,
+        "policy_version": policy_version,
     }
