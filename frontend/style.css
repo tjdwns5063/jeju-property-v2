@@ -56,7 +56,10 @@ button:disabled, input:disabled, select:disabled { cursor: not-allowed; opacity:
 .metrics strong { font-size: clamp(17px, 1.7vw, 26px); letter-spacing: -.045em; margin-block: 3px }
 .metrics small { font-size: 12px }
 .panel { min-width: 0; padding: 22px }
-.period { display: flex; gap: 2px; background: #f1f4f2; padding: 3px; border-radius: 5px }
+.period { display: flex; flex-wrap: wrap; gap: 2px; background: #f1f4f2; padding: 3px; border-radius: 5px }
+.date-range { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin-top: 12px }
+.date-range label { margin: 0 }
+.date-range input { display: block; margin-top: 4px }
 .period button { background: transparent; color: var(--muted); border: 1px solid transparent; padding: 4px 9px }
 .period button.active { background: white; color: var(--accent); border-color: var(--line); font-weight: 700 }
 #coverage-summary:not(:empty), #day-detail, #quality, #quality-policy { margin-top: 12px }

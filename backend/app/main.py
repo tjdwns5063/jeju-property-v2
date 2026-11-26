@@ -7,6 +7,7 @@ from decimal import Decimal
 
 from fastapi import FastAPI, HTTPException, Query
 
+from .api.date_range import validate_start_date
 from .db import connection
 from .domain.rules import KST, median_krw
 from .domain.asking import classify_run, classify_runs, select_area
@@ -54,9 +55,10 @@ def coverage() -> dict:
 def asking_days(apt_idx: str, area_m2: Decimal = Query(gt=0),
                 days: int = Query(default=30, ge=1, le=366),
                 source_area_id: str | None = None,
-                as_of: date | None = None) -> dict:
+                as_of: date | None = None, start_date: date | None = None) -> dict:
+    validate_start_date(start_date, as_of)
     end_day = as_of or datetime.now(KST).date()
-    start_day = end_day - timedelta(days=days - 1)
+    start_day = start_date or end_day - timedelta(days=min(days - 1, end_day.toordinal() - 1))
     try:
         with connection() as conn:
             area_id = select_area(conn, apt_idx, area_m2, source_area_id)
@@ -82,7 +84,8 @@ def asking_days(apt_idx: str, area_m2: Decimal = Query(gt=0),
           {"date": day.isoformat(), "observed": day in by_day,
            "sample_size": len(by_day.get(day, [])),
            "median_krw": str(median_krw(by_day[day])) if by_day.get(day) else None}
-          for day in (start_day + timedelta(days=i) for i in range(days))],
+          for day in (sorted(by_day) if start_date else
+                      (start_day + timedelta(days=i) for i in range((end_day - start_day).days + 1)))],
         "note": "이관 payload 저장 시각은 개별 V1 상세 수집 시각을 증명하지 않습니다."}
 
 

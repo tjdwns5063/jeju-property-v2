@@ -141,3 +141,28 @@ def test_graph_scope_and_unique_area_assignment(monkeypatch, scope_changed):
     assert doc["transaction_points"] == ([] if scope_changed else [
         {"date": "2026-11-11", "amount_krw": "200", "sample_count": 3},
     ])
+
+
+def test_custom_range_keeps_trades_when_end_day_has_no_asking_run(monkeypatch):
+    db = FakeDB(has_run=False, mapped=True)
+    monkeypatch.setattr(v2_prices, "connection", lambda: fake_connection(db))
+    response = TestClient(app).get(
+        '/api/v2/complexes/kcr/100/comparison?area_m2=84.9'
+        '&start_date=2026-11-11&as_of=2026-11-11'
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result['transaction_start_date'] == result['reference_date'] == '2026-11-11'
+    assert result['transaction_window_days'] == 1
+    assert result['transactions']['sample_count'] == 3
+    assert result['asking']['sample_count'] == 0
+    assert result['gap_percent'] is None
+
+
+@pytest.mark.parametrize('catalog', ['complexes/kcr/100', 'official-complexes/50110100018847'])
+@pytest.mark.parametrize('route', ['comparison', 'asking-days'])
+def test_reversed_date_range_rejected(catalog, route):
+    response = TestClient(app).get(
+        f'/api/v2/{catalog}/{route}?area_m2=84.9&start_date=2026-11-12&as_of=2026-11-11'
+    )
+    assert response.status_code == 422

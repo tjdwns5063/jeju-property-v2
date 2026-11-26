@@ -24,7 +24,7 @@ const areaParams = area => {
   return params;
 };
 const displayAddress = complex => complex.address || complex.road_address;
-const state = {region: '', complex: null, areas: [], days: official ? null : 90, request: 0, dayRequest: 0};
+const state = {region: '', complex: null, areas: [], range: null, days: official ? null : 90, request: 0, dayRequest: 0};
 const number = value => Number(value).toLocaleString('ko-KR');
 const money = value => value == null ? '—' : `${number(value)}원`;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -52,7 +52,7 @@ const duplicateLabels = new Set();
 const catalogLabel = item => JSON.stringify([item.name, displayAddress(item)]);
 let askingAvailability;
 $('all-period').hidden = !official;
-document.querySelectorAll('#period button').forEach(button => {
+document.querySelectorAll('#period [data-days]').forEach(button => {
   const active = (button.dataset.days === 'all' ? null : Number(button.dataset.days)) === state.days;
   button.classList.toggle('active', active);
   button.setAttribute('aria-pressed', String(active));
@@ -129,7 +129,7 @@ async function loadCatalog() {
     const requested = target.get(official ? 'official_complex' : 'complex');
     const complex = requested ? catalog.find(item => String(complexId(item)) === requested) :
       official && !state.complex && !state.region && !$('query').value && catalog.find(item => hasAskingData(item));
-    if (complex && (official || hasAskingData(complex))) {
+    if (complex && (official || state.range || hasAskingData(complex))) {
       await selectComplex(complex, target.get('area'));
       renderCatalog();
     }
@@ -149,15 +149,15 @@ function renderCatalog() {
   const items = catalog.filter(item => (!state.region || complexRegion(item) === state.region) &&
     (!query || [item.name, item.address, item.road_address, ...(item.aliases || [])]
       .some(value => value?.toLowerCase().includes(query))));
-  const availabilityLabel = askingAvailability
+  const availabilityLabel = state.range ? '' : askingAvailability
     ? `${state.days ? '최근 ' + state.days + '일' : '전체 기간'} 호가 있음 ${number(items.filter(item => hasAskingData(item)).length)}개`
     : '호가 데이터 확인 중';
-  $('region-message').textContent = `${state.region || '전체 지역'} · 단지 ${number(items.length)}개 · ${availabilityLabel}`;
+  $('region-message').textContent = `${state.region || '전체 지역'} · 단지 ${number(items.length)}개${availabilityLabel ? ` · ${availabilityLabel}` : ''}`;
   $('results').innerHTML = items.map((item, i) => {
     const identifier = duplicateLabels.has(catalogLabel(item)) ? ` · 단지 ID ${esc(complexId(item))}` : '';
     const areaCount = official ? '' : ` · 면적형 ${item.verified_area_type_count}개`;
-    const availability = hasAskingData(item) ? '' : askingAvailability ? ' · 기간 내 호가 없음' : ' · 확인 중';
-    return `<button type="button" class="result" ${(official || hasAskingData(item)) ? '' : 'disabled'} aria-pressed="${complexId(item) === complexId(state.complex)}" data-index="${i}"><strong>${esc(item.name || '이름 없음')}</strong><span>${esc(displayAddress(item) || '주소 없음')}${identifier}${areaCount}${availability}</span></button>`;
+    const availability = state.range || hasAskingData(item) ? '' : askingAvailability ? ' · 기간 내 호가 없음' : ' · 확인 중';
+    return `<button type="button" class="result" ${(official || state.range || hasAskingData(item)) ? '' : 'disabled'} aria-pressed="${complexId(item) === complexId(state.complex)}" data-index="${i}"><strong>${esc(item.name || '이름 없음')}</strong><span>${esc(displayAddress(item) || '주소 없음')}${identifier}${areaCount}${availability}</span></button>`;
   }).join('') || '조건에 맞는 단지가 없습니다.';
   $('results').scrollTop = 0;
   $('results').querySelectorAll('button').forEach(button => button.onclick = () => {
@@ -177,7 +177,7 @@ async function selectComplex(complex, requestedArea = null) {
     state.areas = data.items;
     renderAreaOptions();
     const index = state.areas.findIndex(area => String(areaId(area)) === requestedArea);
-    if (index >= 0 && (official || hasAskingData(complex, requestedArea))) $('area').value = String(index);
+    if (index >= 0 && (official || state.range || hasAskingData(complex, requestedArea))) $('area').value = String(index);
     if (official || index >= 0) loadAnalysis();
   } catch (error) { if (state.complex === complex) $('area-message').textContent = error.message; }
 }
@@ -185,19 +185,25 @@ function renderAreaOptions() {
   const select = $('area');
   const previous = select.value;
   select.innerHTML = (official ? '<option value="all">전체 면적</option>' : '<option value="">면적형 선택</option>') + state.areas.map((area, i) => {
-    const available = official || hasAskingData(state.complex, areaId(area));
+    const available = official || state.range || hasAskingData(state.complex, areaId(area));
     const label = official ? `전용 ${esc(area.exclusive_area_m2)}㎡` :
       `${esc(area.name || '면적형')} · 전용 ${esc(area.exclusive_area_m2)}㎡ · ID ${esc(area.source_area_id)}`;
     return `<option value="${i}" ${available ? '' : 'disabled'}>${label}${available ? '' : ' · 기간 내 호가 없음'}</option>`;
   }).join('');
   const selected = [...select.options].find(option => option.value === previous && !option.disabled);
   if (selected) select.value = previous;
-  select.disabled = official ? !state.areas.length : !state.areas.some(area => hasAskingData(state.complex, areaId(area)));
+  select.disabled = official || state.range ? !state.areas.length : !state.areas.some(area => hasAskingData(state.complex, areaId(area)));
   $('area-message').textContent = select.disabled ? '조회 가능한 면적 기록이 없습니다.' : '';
 }
 $('area').onchange = loadAnalysis;
-document.querySelectorAll('#period button').forEach(button => button.onclick = () => {
-  state.days = button.dataset.days === 'all' ? null : Number(button.dataset.days);
+function setRangeEditor(open) {
+  $('date-range').hidden = !open;
+  $('custom-period').setAttribute('aria-expanded', String(open));
+}
+function applyPeriod(button, range = null) {
+  state.range = range;
+  state.days = range || button.dataset.days === 'all' ? null : Number(button.dataset.days);
+  setRangeEditor(Boolean(range));
   document.querySelectorAll('#period button').forEach(b => {
     b.classList.toggle('active', b === button);
     b.setAttribute('aria-pressed', String(b === button));
@@ -205,7 +211,22 @@ document.querySelectorAll('#period button').forEach(button => button.onclick = (
   if (askingAvailability) renderCatalog();
   if (state.complex && state.areas.length) renderAreaOptions();
   loadAnalysis();
+}
+document.querySelectorAll('#period [data-days]').forEach(button => {
+  button.onclick = () => applyPeriod(button);
 });
+$('custom-period').onclick = () => {
+  const open = $('date-range').hidden;
+  setRangeEditor(open);
+  if (open) $('range-start').focus();
+};
+$('range-start').oninput = () => { $('range-end').min = $('range-start').value; };
+$('date-range').onsubmit = event => {
+  event.preventDefault();
+  const start = $('range-start').value, end = $('range-end').value;
+  $('range-end').min = start;
+  if ($('date-range').reportValidity()) applyPeriod($('custom-period'), {start, end});
+};
 async function loadAnalysis() {
   const request = ++state.request;
   if ($('area').value === '') {
@@ -217,15 +238,23 @@ async function loadAnalysis() {
   clearAnalysis('분석 데이터를 불러오는 중…');
   try {
     const base = complexPath(complex);
-    const days = state.days;
-    const comparisonPeriod = days === null ? 'all_history=true' : `window_days=${days}`;
-    const comparison = await api(`${base}/comparison?${params}&${comparisonPeriod}`);
+    const {days, range} = state;
+    const allHistory = days === null && !range;
+    if (range) {
+      params.set('start_date', range.start);
+      params.set('as_of', range.end);
+    } else if (allHistory) {
+      params.set('all_history', 'true');
+    }
+    const comparisonParams = new URLSearchParams(params);
+    if (days !== null) comparisonParams.set('window_days', days);
+    const comparison = await api(`${base}/comparison?${comparisonParams}`);
     if (request !== state.request) return;
-    const asOf = comparison.reference_date ? `&as_of=${encodeURIComponent(comparison.reference_date)}` : '';
-    const askingPeriod = days === null ? 'all_history=true' : `days=${days}`;
-    const daily = await api(`${base}/asking-days?${params}&${askingPeriod}${asOf}`);
+    if (days !== null) params.set('days', days);
+    if (comparison.reference_date) params.set('as_of', comparison.reference_date);
+    const daily = await api(`${base}/asking-days?${params}`);
     if (request !== state.request) return;
-    renderDays(daily.days, comparison.transaction_points ?? [], days === null);
+    renderDays(daily.days, comparison.transaction_points ?? [], allHistory, range);
     renderComparison(comparison, area);
   } catch (error) {
     if (request !== state.request) return;
@@ -251,17 +280,17 @@ function chartDate(value) {
 function validChartPrice(value) {
   return value != null && value !== '' && Number.isFinite(Number(value)) && Number(value) > 0;
 }
-function renderDays(days, transactions, allHistory) {
-  chartData = [days, transactions, allHistory];
+function renderDays(days, transactions, allHistory, range) {
+  chartData = [days, transactions, allHistory, range];
   const datedDays = days.filter(day => chartDate(day.date));
   const trades = transactions
     .filter(trade => chartDate(trade.date) && validChartPrice(trade.amount_krw))
     .map(trade => ({...trade, chart_date: chartDate(trade.date)}))
     .sort((a, b) => a.chart_date.localeCompare(b.chart_date));
-  const start = allHistory
+  const start = range ? range.start : allHistory
     ? [trades[0]?.chart_date, datedDays[0]?.date].filter(Boolean).sort()[0]
     : datedDays[0]?.date;
-  const end = datedDays.at(-1)?.date ?? trades.at(-1)?.chart_date;
+  const end = range?.end ?? datedDays.at(-1)?.date ?? trades.at(-1)?.chart_date;
   if (!start || !end) {
     $('chart').className = 'chart empty';
     $('chart').textContent = '표시할 날짜 자료가 없습니다.';
@@ -296,7 +325,7 @@ function renderDays(days, transactions, allHistory) {
   const totalDays = Math.round((Date.parse(end) - Date.parse(start)) / 86400000) + 1;
   const coverage = `호가 ${askingDays.length}일 · 실거래 ${number(tradeCount)}건`;
   $('coverage-summary').textContent = allHistory ? `전체 기록 · ${coverage}` :
-    `조회 ${totalDays}일 · ${coverage} · 수집 완료·포함 0건 ${collected - askingDays.length}일 · 수집 없음 ${totalDays - collected}일`;
+    `${range ? start + ' ~ ' + end + ' · ' : ''}조회 ${totalDays}일 · ${coverage} · 수집 완료·포함 0건 ${collected - askingDays.length}일 · 수집 없음 ${totalDays - collected}일`;
 
   if (!values.length) {
     $('chart').className = 'chart empty';
@@ -321,7 +350,8 @@ function renderDays(days, transactions, allHistory) {
     if (segment.length > 1) askingPaths += `<polyline points="${segment.join(' ')}" fill="none" stroke="#1c8065" stroke-width="3"/>`;
     segment = [];
   };
-  datedDays.forEach(day => {
+  datedDays.forEach((day, index) => {
+    if (index && dateMs(day.date) - dateMs(datedDays[index - 1].date) > 86400000) flush();
     if (!validChartPrice(day.median_krw)) flush();
     else if (day.source === 'V1_ARCHIVE') flush();
     else segment.push(`${x(chartDate(day.date))},${y(day.median_krw)}`);
@@ -452,7 +482,7 @@ function renderComparison(data, area) {
     INSUFFICIENT_TRANSACTION_SAMPLES: '실거래 3건 미만',
     GRAPH_SCOPE_REVIEW_REQUIRED: '거래 범위 재검토 필요'
   }[data.status] || data.status;
-  const period = data.transaction_window_days ? `최근 ${data.transaction_window_days}일` : '전체 기간';
+  const period = state.range ? `${state.range.start} ~ ${state.range.end}` : data.transaction_window_days ? `최근 ${data.transaction_window_days}일` : '전체 기간';
   const tolerance = data.area_tolerance_m2 ? `<p>전용면적 허용 범위 ±${esc(data.area_tolerance_m2)}㎡</p>` : '';
   const gap = data.gap_percent == null ? '—' :
     Number(data.gap_percent).toLocaleString('ko-KR', {maximumFractionDigits: 1}) + '%';

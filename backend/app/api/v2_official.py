@@ -8,6 +8,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Query
 
+from .date_range import validate_start_date
 from ..db import connection
 from ..domain.price_response import compare_prices
 from ..domain.rules import median_krw
@@ -234,13 +235,15 @@ def official_areas(official_id: OfficialId) -> dict:
 @router.get("/official-complexes/{official_id}/asking-days")
 def official_asking_days(official_id: OfficialId, area_m2: Area | None = None,
                          days: Annotated[int, Query(ge=1, le=366)] = 30,
-                         as_of: date | None = None, all_history: bool = False) -> dict:
+                         as_of: date | None = None, all_history: bool = False,
+                         start_date: date | None = None) -> dict:
+    validate_start_date(start_date, as_of)
     with connection() as conn:
         official_complex(conn, official_id)
         end_day = as_of or latest_day(conn)
         if end_day is None:
             return {"days": []}
-        start_day = (date.min if all_history else
+        start_day = start_date or (date.min if all_history else
                      end_day - timedelta(days=min(days - 1, end_day.toordinal() - 1)))
         rows = conn.execute(f"""
             SELECT d.day, d.legacy_batch_id, array_agg(a.price_amount_krw)
@@ -253,11 +256,12 @@ def official_asking_days(official_id: OfficialId, area_m2: Area | None = None,
             GROUP BY d.day, d.legacy_batch_id
         """, (official_id, area_m2, area_m2, start_day, end_day)).fetchall()
     observations = {row["day"]: row for row in rows}
-    if all_history:
+    if all_history and not start_date:
         start_day = min(observations, default=end_day)
     items = []
-    for offset in range((end_day - start_day).days + 1):
-        day = start_day + timedelta(days=offset)
+    dates = sorted(observations) if start_date else (
+        start_day + timedelta(days=i) for i in range((end_day - start_day).days + 1))
+    for day in dates:
         observed = observations.get(day)
         prices = (observed["prices"] or []) if observed else []
         items.append({
@@ -303,7 +307,9 @@ def official_asking_listings(official_id: OfficialId, day: date, area_m2: Area |
 @router.get("/official-complexes/{official_id}/comparison")
 def official_comparison(official_id: OfficialId, area_m2: Area | None = None,
                         window_days: Annotated[int, Query(ge=1, le=366)] = 90,
-                        as_of: date | None = None, all_history: bool = False) -> dict:
+                        as_of: date | None = None, all_history: bool = False,
+                         start_date: date | None = None) -> dict:
+    validate_start_date(start_date, as_of)
     with connection() as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         item = official_complex(conn, official_id)
@@ -314,7 +320,7 @@ def official_comparison(official_id: OfficialId, area_m2: Area | None = None,
         day = as_of or max(filter(None, [latest_day(conn), max(trade_days, default=None)]), default=None)
         observed = day is not None and observing_day(conn, day)
         rows = asking_listings(conn, official_id, day, area_m2) if observed else []
-    start = (day - timedelta(days=min(window_days - 1, day.toordinal() - 1))
+    start = start_date or (day - timedelta(days=min(window_days - 1, day.toordinal() - 1))
              if day is not None and not all_history else date.min)
     transactions = [row for row in trades if day is not None and start <= row["contract_date"] <= day
                     and (area_m2 is None or trade_area(row["exclu_use_ar"], areas) == area_m2)]
@@ -329,7 +335,7 @@ def official_comparison(official_id: OfficialId, area_m2: Area | None = None,
     return {
         "complex": item,
         "reference_date": day.isoformat() if day is not None else None,
-        "transaction_window_days": None if all_history else window_days,
+        "transaction_window_days": (day - start_date).days + 1 if start_date else (None if all_history else window_days),
         "mapping": {
             "status": "CONFIRMED" if confirmed else "ADDRESS_NAME_MATCH" if trades else "UNMAPPED",
             "source_keys": [{"region_code": region, "apt_seq": seq} for region, seq in sorted(

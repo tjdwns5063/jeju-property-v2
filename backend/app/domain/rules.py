@@ -74,8 +74,8 @@ def transaction_window_bounds(reference_day: date, window_days: int) -> tuple[da
     """90일 = 기준일 포함 과거 89일. 과거 호가에 미래 거래를 쓰지 않는다."""
     from datetime import timedelta
 
-    if window_days not in (30, 90, 180, 365):
-        raise ValueError("window_days must be 30, 90, 180 or 365")
+    if window_days not in (30, 60, 90, 180, 365):
+        raise ValueError("window_days must be 30, 60, 90, 180 or 365")
     return reference_day - timedelta(days=window_days - 1), reference_day
 
 

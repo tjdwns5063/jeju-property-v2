@@ -37,9 +37,15 @@
         <section class="panel">
           <div class="section-head"><h3>호가·실거래 추이</h3>
             <div id="period" class="period" aria-label="조회 기간">
-              <button id="all-period" data-days="all" hidden>전체</button><button data-days="30">30일</button><button data-days="90">90일</button><button data-days="180">180일</button>
+              <button id="all-period" data-days="all" hidden>전체</button><button data-days="30">30일</button><button data-days="60">60일</button><button data-days="90">90일</button><button data-days="180">180일</button><button data-days="365">1년</button>
+              <button id="custom-period" aria-expanded="false" aria-controls="date-range">날짜 지정</button>
             </div>
           </div>
+          <form id="date-range" class="date-range" hidden>
+            <label>시작일<input id="range-start" type="date" required max="9999-12-31"></label>
+            <label>종료일<input id="range-end" type="date" required max="9999-12-31"></label>
+            <button type="submit">적용</button>
+          </form>
           <p id="coverage-summary" class="muted" aria-live="polite"></p>
           <div id="chart" class="chart empty">목록에서 단지를 선택하세요.</div>
           <div class="legend"><span class="legend-asking">● 호가 중앙값</span><span class="legend-transaction">◆ 실거래가</span><span>▮ 호가 표본 수</span><span>○ 수집 완료·포함 0건</span><span>빈칸 · 수집 없음</span></div>

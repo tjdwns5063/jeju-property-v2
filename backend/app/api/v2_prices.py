@@ -11,6 +11,7 @@ from decimal import Decimal
 
 from fastapi import APIRouter, HTTPException, Query
 
+from .date_range import validate_start_date
 from ..db import connection
 from ..domain.graph_price_mapping import graph_price_mapping, trade_signature
 from ..domain.price_response import POLICY_VERSION, compare_prices
@@ -108,6 +109,7 @@ def complex_comparison(
     area_m2: Decimal = Query(gt=0),
     window_days: int = Query(default=90),
     as_of: date | None = None,
+    start_date: date | None = None,
     source_area_id: str | None = None,
 ) -> dict:
     """Use a current explicit approval or a released graph scope.
@@ -115,8 +117,9 @@ def complex_comparison(
     Reference defaults to the most recent *complete LIST day*, not the server
     clock, so a historical snapshot is never presented as a new observation.
     """
-    if window_days not in (30, 90, 180, 365):
-        raise HTTPException(status_code=422, detail="window_days must be 30, 90, 180, or 365")
+    validate_start_date(start_date, as_of)
+    if window_days not in (30, 60, 90, 180, 365):
+        raise HTTPException(status_code=422, detail="window_days must be 30, 60, 90, 180, or 365")
     try:
         with connection() as conn:
             item = _complex(conn, apt_idx)
@@ -125,6 +128,7 @@ def complex_comparison(
             if ref_day is None:
                 latest = conn.execute("SELECT max(day) AS day FROM v2.daily_complete_list_run").fetchone()
                 ref_day = latest["day"]
+            start_day = start_date or (transaction_window_bounds(ref_day, window_days)[0] if ref_day else None)
             run = None
             if ref_day is not None:
                 run = conn.execute(
@@ -148,8 +152,7 @@ def complex_comparison(
             graph_scope = graph.get(apt_idx, {}) if not mappings else {}
             transactions = []
             scope_drift = False
-            if run is not None and mappings:
-                start_day, _ = transaction_window_bounds(ref_day, window_days)
+            if (run is not None or start_date is not None) and mappings:
                 rows = conn.execute("""
                     SELECT t.contract_date, t.deal_amount_krw
                     FROM v2.transaction_eligible_sale t
@@ -162,8 +165,7 @@ def complex_comparison(
                       AND abs(t.exclu_use_ar-%s)<=%s
                 """, (item["id"], start_day, ref_day, area_m2, AREA_TOLERANCE_M2)).fetchall()
                 transactions = rows
-            elif run is not None and graph_scope and area_id is not None:
-                start_day, _ = transaction_window_bounds(ref_day, window_days)
+            elif (run is not None or start_date is not None) and graph_scope and area_id is not None:
                 rows = conn.execute("""
                     SELECT apt_seq, apt_name, umd_cd, land_cd, jibun, build_year, contract_date,
                            exclu_use_ar, road_nm, deal_amount_krw,
@@ -198,8 +200,6 @@ def complex_comparison(
         )
         if scope_drift:
             result["status"] = "GRAPH_SCOPE_REVIEW_REQUIRED"
-        start_day = (transaction_window_bounds(ref_day, window_days)[0]
-                     if ref_day is not None else None)
         return {
             "complex": {"kcr_apt_idx": apt_idx, "name": item["name"], "address": item["address"]},
             "reference_date": ref_day.isoformat() if ref_day is not None else None,
@@ -208,7 +208,7 @@ def complex_comparison(
             "asking_policy_version": "kcr-asking-1b-2026-11",
             "asking_evidence_note": "이관 payload 저장 시각은 개별 V1 상세 수집 시각이나 전체 변경 이력을 증명하지 않습니다.",
             "area_tolerance_m2": str(AREA_TOLERANCE_M2),
-            "transaction_window_days": window_days,
+            "transaction_window_days": (ref_day - start_date).days + 1 if start_date else window_days,
             "transaction_start_date": start_day.isoformat() if start_day is not None else None,
             "asking_run_id": run["run_id"] if run else None,
             "mapping": {
@@ -252,7 +252,7 @@ def asking_availability() -> dict:
                   AND o.price_provenance='SOURCE_PARSED' AND o.price_parse_status='PARSED'
                   AND o.price_amount_krw>0
                 ORDER BY d.day DESC, d.run_id, o.listing_id
-            """, (today - timedelta(days=179), today)).fetchall()
+            """, (today - timedelta(days=364), today)).fetchall()
             runs = {}
             for row in candidates:
                 key = (row['day'], row['run_id'])
