@@ -24,7 +24,7 @@ const areaParams = area => {
   return params;
 };
 const displayAddress = complex => complex.address || complex.road_address;
-const state = {region: '', complex: null, areas: [], range: null, days: official ? null : 90, request: 0, dayRequest: 0};
+const state = {region: '', complex: null, areas: [], range: null, days: 365, request: 0, dayRequest: 0};
 const number = value => Number(value).toLocaleString('ko-KR');
 const money = value => value == null ? '—' : `${number(value)}원`;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
