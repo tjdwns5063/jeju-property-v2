@@ -1,4 +1,15 @@
 const $ = id => document.getElementById(id);
+const navigation = [...document.querySelectorAll('nav a')];
+function showView() {
+  const current = navigation.find(link => link.hash === location.hash) || navigation[0];
+  for (const link of navigation) {
+    $(link.hash.slice(1)).hidden = link !== current;
+    if (link === current) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+}
+window.addEventListener('hashchange', showView);
+showView();
 const target = new URLSearchParams(location.search);
 const official = target.get('basis') !== 'kcr' &&
   (target.has('official_complex') || !target.has('complex'));
@@ -33,9 +44,12 @@ function clearAnalysis(message) {
   $('coverage-summary').textContent = '';
   $('asking-date-control').hidden = true;
   $('asking-date').replaceChildren();
-  $('day-detail').textContent = '그래프의 점이나 호가 수집일을 선택하세요.'; $('comparison').textContent = message; $('price-summary').textContent = message;
+  $('day-detail').textContent = '그래프의 점이나 호가 수집일을 선택하세요.';
+  $('comparison-detail').hidden = $('price-summary').hidden = $('detail-panel').hidden = true;
 }
 const catalog = [];
+const duplicateLabels = new Set();
+const catalogLabel = item => JSON.stringify([item.name, displayAddress(item)]);
 let askingAvailability;
 $('all-period').hidden = !official;
 document.querySelectorAll('#period button').forEach(button => {
@@ -62,7 +76,6 @@ $('region').onchange = () => {
     $('selection').hidden = true; $('area').innerHTML = '';
     clearAnalysis('단지와 면적형을 선택하세요.');
   }
-  if (!state.complex) $('selection-summary').textContent = state.region || '전체 지역';
   renderCatalog();
 };
 $('query').oninput = renderCatalog;
@@ -90,9 +103,15 @@ async function loadCatalog() {
       items.push(...page.items);
       if (page.items.length < pageSize) break;
     }
-    catalog.splice(0, catalog.length, ...items);
+    const uniqueItems = new Map(items.map(item => [complexId(item), item]));
+    catalog.splice(0, catalog.length, ...uniqueItems.values());
+    const seenLabels = new Set();
+    duplicateLabels.clear();
     const counts = new Map();
     for (const item of catalog) {
+      const label = catalogLabel(item);
+      if (seenLabels.has(label)) duplicateLabels.add(label);
+      seenLabels.add(label);
       const region = complexRegion(item);
       counts.set(region, (counts.get(region) || 0) + 1);
     }
@@ -107,7 +126,9 @@ async function loadCatalog() {
     if (!availability?.asking_area_age_days) throw new Error('호가 데이터 상태를 확인할 수 없습니다. 다시 불러오세요.');
     askingAvailability = availability.asking_area_age_days;
     renderCatalog();
-    const complex = catalog.find(item => complexId(item) === target.get(official ? 'official_complex' : 'complex'));
+    const requested = target.get(official ? 'official_complex' : 'complex');
+    const complex = requested ? catalog.find(item => String(complexId(item)) === requested) :
+      official && !state.complex && !state.region && !$('query').value && catalog.find(item => hasAskingData(item));
     if (complex && (official || hasAskingData(complex))) {
       await selectComplex(complex, target.get('area'));
       renderCatalog();
@@ -133,9 +154,10 @@ function renderCatalog() {
     : '호가 데이터 확인 중';
   $('region-message').textContent = `${state.region || '전체 지역'} · 단지 ${number(items.length)}개 · ${availabilityLabel}`;
   $('results').innerHTML = items.map((item, i) => {
+    const identifier = duplicateLabels.has(catalogLabel(item)) ? ` · 단지 ID ${esc(complexId(item))}` : '';
     const areaCount = official ? '' : ` · 면적형 ${item.verified_area_type_count}개`;
     const availability = hasAskingData(item) ? '' : askingAvailability ? ' · 기간 내 호가 없음' : ' · 확인 중';
-    return `<button type="button" class="result" ${(official || hasAskingData(item)) ? '' : 'disabled'} aria-pressed="${complexId(item) === complexId(state.complex)}" data-index="${i}"><strong>${esc(item.name || '이름 없음')}</strong><span>${esc(displayAddress(item) || '주소 없음')}${areaCount}${availability}</span></button>`;
+    return `<button type="button" class="result" ${(official || hasAskingData(item)) ? '' : 'disabled'} aria-pressed="${complexId(item) === complexId(state.complex)}" data-index="${i}"><strong>${esc(item.name || '이름 없음')}</strong><span>${esc(displayAddress(item) || '주소 없음')}${identifier}${areaCount}${availability}</span></button>`;
   }).join('') || '조건에 맞는 단지가 없습니다.';
   $('results').scrollTop = 0;
   $('results').querySelectorAll('button').forEach(button => button.onclick = () => {
@@ -147,7 +169,6 @@ function renderCatalog() {
 loadCatalog();
 async function selectComplex(complex, requestedArea = null) {
   state.complex = complex; state.areas = []; ++state.request;
-  $('selection-summary').textContent = `${complexRegion(complex)} · ${complex.name || '이름 없음'}`;
   $('selection').hidden = false; $('complex-name').textContent = complex.name || '이름 없음'; $('complex-address').textContent = displayAddress(complex) || '주소 없음';
   $('area').innerHTML = ''; $('area').disabled = true; $('area-message').textContent = '면적형을 불러오는 중…'; clearAnalysis('면적형을 선택하세요.');
   try {
@@ -155,7 +176,7 @@ async function selectComplex(complex, requestedArea = null) {
     if (state.complex !== complex) return;
     state.areas = data.items;
     renderAreaOptions();
-    const index = state.areas.findIndex(area => areaId(area) === requestedArea);
+    const index = state.areas.findIndex(area => String(areaId(area)) === requestedArea);
     if (index >= 0 && (official || hasAskingData(complex, requestedArea))) $('area').value = String(index);
     if (official || index >= 0) loadAnalysis();
   } catch (error) { if (state.complex === complex) $('area-message').textContent = error.message; }
@@ -188,13 +209,10 @@ document.querySelectorAll('#period button').forEach(button => button.onclick = (
 async function loadAnalysis() {
   const request = ++state.request;
   if ($('area').value === '') {
-    if (state.complex) $('selection-summary').textContent = `${complexRegion(state.complex)} · ${state.complex.name || '이름 없음'}`;
     clearAnalysis(state.complex ? '면적형을 선택하세요.' : '단지와 면적형을 선택하세요.');
     return;
   }
   const area = state.areas[Number($('area').value)], complex = state.complex;
-  const areaLabel = area ? `전용 ${number(area.exclusive_area_m2)}㎡` : '전체 면적';
-  $('selection-summary').textContent = `${complexRegion(complex)} · ${complex.name} · ${areaLabel}`;
   const params = areaParams(area);
   clearAnalysis('분석 데이터를 불러오는 중…');
   try {
@@ -336,6 +354,7 @@ function renderDays(days, transactions, allHistory) {
   const dateLabels = start === end
     ? `<text x="${x(start)}" y="255" text-anchor="middle">${esc(start)}</text>`
     : `<text x="6" y="255">${esc(start)}</text><text x="${right}" y="255" text-anchor="end">${esc(end)}</text>`;
+  $('detail-panel').hidden = false;
   $('chart').className = 'chart';
   $('chart').innerHTML = `<svg viewBox="0 0 ${width} 265" preserveAspectRatio="none"
       role="group" aria-label="날짜별 호가 중앙값과 계약일별 실거래가">
@@ -406,7 +425,7 @@ async function showDay(day) {
   } catch (error) { if (request === state.request && selection === state.dayRequest) detail.textContent = error.message; }
 }
 function renderComparison(data, area) {
-  $('price-summary').innerHTML = `<p>최근 정상 수집일 ${esc(data.reference_date || '없음')}</p><strong>${money(data.asking.median_krw)}</strong><p>통계 포함 ${number(data.asking.sample_count)}건</p>`;
+  $('price-summary').hidden = $('comparison-detail').hidden = false;
   const mapping = data.mapping;
   const descriptions = {
     CONFIRMED: '국토부 단지번호 확정 연결',
@@ -434,13 +453,19 @@ function renderComparison(data, area) {
     GRAPH_SCOPE_REVIEW_REQUIRED: '거래 범위 재검토 필요'
   }[data.status] || data.status;
   const period = data.transaction_window_days ? `최근 ${data.transaction_window_days}일` : '전체 기간';
-  const tolerance = data.area_tolerance_m2 ? ` · 전용면적 ±${esc(data.area_tolerance_m2)}㎡` : '';
-  const gap = data.gap_percent == null ? '표시할 자료 부족' :
+  const tolerance = data.area_tolerance_m2 ? `<p>전용면적 허용 범위 ±${esc(data.area_tolerance_m2)}㎡</p>` : '';
+  const gap = data.gap_percent == null ? '—' :
     Number(data.gap_percent).toLocaleString('ko-KR', {maximumFractionDigits: 1}) + '%';
-  const prices = area
-    ? `<p>호가 ${money(data.asking.median_krw)} (${number(data.asking.sample_count)}건) · 실거래 ${money(data.transactions.median_krw)} (${number(data.transactions.sample_count)}건)</p><p>괴리율 ${gap}</p>`
-    : `<p>실거래 ${number(data.transactions.sample_count)}건</p>`;
-  $('comparison').innerHTML = `<strong>${description}</strong>${sources}<p>기준일 ${esc(data.reference_date || '없음')} · 거래 ${period}${tolerance}</p>${prices}<p class="muted">${esc(status)}</p>`;
+  const metrics = [
+    ['호가 중앙값', money(data.asking.median_krw), `기준일 ${data.reference_date || '없음'} · ${number(data.asking.sample_count)}건`],
+    ['실거래 중앙값', area ? money(data.transactions.median_krw) : '—', `${period} · ${number(data.transactions.sample_count)}건`],
+    ['호가 괴리율', gap, status]
+  ];
+  $('price-summary').innerHTML = metrics.map(([label, value, note]) =>
+    `<div><span>${esc(label)}</span><strong>${esc(value)}</strong><small>${esc(note)}</small></div>`
+  ).join('');
+  $('comparison').innerHTML = `<strong>${description}</strong>${sources}${tolerance}`;
+
 }
 async function loadQuality() { try { const q = await api('/data-quality'); $('last-day').textContent = `마지막 정상 수집일 ${q.latest_complete_list_day || '없음'}`; $('quality').innerHTML = `<strong>전체 완료 수집일 관측 품질</strong><p>전체 관측 ${number(q.asking_observation_count)}건 중 통계 포함 ${number(q.asking_decisions.INCLUDED || 0)}건 · 완료 수집일 ${number(q.observed_days)}일</p><p>출처 미확인 ${number(q.asking_decisions.SOURCE_UNVERIFIED || 0)}건 · 면적형 미검증 ${number(q.asking_decisions.AREA_UNVERIFIED || 0)}건</p><p>확정 실거래 원천 키 ${number(q.confirmed_molit_source_keys)}개</p>`; return q; } catch (error) { $('quality').textContent = error.message; $('last-day').textContent = '마지막 정상 수집일 확인 실패'; return {}; } }
 

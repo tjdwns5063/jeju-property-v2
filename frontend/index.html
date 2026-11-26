@@ -1,28 +1,79 @@
 <!doctype html>
-<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>제주 부동산 가격 분석</title><link rel="stylesheet" href="style.css"></head>
-<body><header><div class="wrap"><h1>제주 부동산 가격 분석</h1><p>제주교차로 매매 호가와 국토교통부 실거래 기록을 살펴보세요.</p></div></header>
-<main class="wrap"><section class="panel"><details open><summary><h2>단지 선택</h2><span id="selection-summary" class="muted">전체 지역</span></summary><div class="selectors"><div><div class="catalog-filters">
-  <div><label for="region">읍·면·동</label><select id="region" disabled><option value="">전체 지역</option></select></div>
-  <div><label for="query">단지명 또는 주소</label><input id="query" type="search" placeholder="목록에서 검색" autocomplete="off" disabled></div>
-</div>
-<p><strong id="catalog-basis"></strong> · <a id="basis-kcr" href="?basis=kcr" hidden>제주교차로 단지 보기</a><a id="basis-official" href="?" hidden>공적 단지 보기</a></p>
-<p id="region-message" class="muted" role="status">단지 목록을 불러오는 중…</p>
-<button id="catalog-retry" type="button" hidden>다시 불러오기</button>
-<div id="results" class="results" aria-label="단지 목록"></div></div><div id="selection" hidden><h3 id="complex-name"></h3><p id="complex-address"></p><label id="area-label" for="area">면적</label><select id="area"></select><p id="area-message" class="muted"></p></div></div></details></section>
-<div class="analysis-grid"><section class="panel"><div class="section-head"><div><h2>호가·실거래 추이</h2><p id="last-day" class="muted">마지막 정상 수집일 확인 중</p></div><div id="period" class="period" aria-label="조회 기간"><button id="all-period" data-days="all" hidden>전체</button><button data-days="30">30일</button><button data-days="90" class="active">90일</button><button data-days="180">180일</button></div></div><p id="coverage-summary" class="muted" aria-live="polite"></p><div id="chart" class="chart empty">단지와 면적형을 선택하세요.</div><div class="legend"><span class="legend-asking">● 수집일 호가 중앙값</span><span class="legend-transaction">◆ 계약일 실거래가</span><span>▮ 호가 표본 수</span><span>○ 수집 완료·포함 0건</span><span>빈칸 · 수집 없음</span></div></section><aside class="panel summary"><h2>가격 요약</h2><div id="price-summary" class="notice">단지와 면적형을 선택하세요.</div><h2>실거래 비교</h2><div id="comparison" class="notice">단지와 면적형을 선택하세요.</div></aside></div>
-<div class="details-grid"><section class="panel"><h2>선택한 날짜의 매물</h2><div id="asking-date-control" hidden><label for="asking-date">호가 수집일</label><select id="asking-date"></select></div><div id="day-detail" class="notice" aria-live="polite">그래프의 점이나 호가 수집일을 선택하세요.</div></section>
-<section class="panel"><h2>데이터 품질</h2><p id="quality-policy"></p><div id="quality" class="notice">전체 품질 요약을 불러오는 중입니다.</div></section></div>
-<section class="panel" id="molit-panel">
-  <h2>국토교통부 실거래 조회</h2>
-  <p class="muted">국토교통부 원천 단지를 직접 선택해 월별 매매 기록을 확인합니다. 위 호가의 단지 선택과 별개입니다.</p>
-  <form id="molit-form">
-    <label for="molit-query">국토교통부 단지명 또는 읍·면·동</label>
-    <div class="search"><input id="molit-query" maxlength="120" placeholder="예: 부영 또는 노형동" required><button>실거래 단지 검색</button></div>
-  </form>
-  <div class="selectors">
-    <div><label for="molit-source">국토교통부 단지</label><select id="molit-source" disabled><option value="">검색 후 선택</option></select></div>
-    <div><label for="molit-area">전용면적</label><select id="molit-area" disabled><option value="">단지 선택 후 선택</option></select></div>
-  </div>
-  <div id="molit-status" class="muted" role="status"></div>
-  <div id="molit-history"></div>
-</section></main><script src="app.js"></script></body></html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>제주 부동산 가격 분석</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div class="wrap mast"><h1>제주 부동산</h1><span>가격 대시보드</span></div>
+    <nav class="wrap" aria-label="대시보드 메뉴">
+      <a href="#analysis" aria-current="page">가격 분석</a>
+      <a href="#transactions">실거래 조회</a>
+      <a href="#quality-view">데이터 품질</a>
+    </nav>
+  </header>
+  <main class="wrap">
+    <section id="analysis" class="workspace" aria-label="가격 분석">
+      <aside class="catalog">
+        <h2>단지 목록</h2>
+        <div class="basis"><span id="catalog-basis"></span><a id="basis-kcr" href="?basis=kcr" hidden>교차로 기준으로</a><a id="basis-official" href="?" hidden>공적 기준으로</a></div>
+        <label for="region">읍·면·동</label>
+        <select id="region" disabled><option value="">전체 지역</option></select>
+        <label for="query">단지명 또는 주소</label>
+        <input id="query" type="search" placeholder="목록에서 검색" autocomplete="off" disabled>
+        <p id="region-message" class="muted" role="status">단지 목록을 불러오는 중…</p>
+        <button id="catalog-retry" type="button" hidden>다시 불러오기</button>
+        <div id="results" class="results" aria-label="단지 검색 결과"></div>
+      </aside>
+      <div class="report">
+        <div id="selection" class="section-head" hidden>
+          <div><h2 id="complex-name"></h2><p id="complex-address" class="muted"></p></div>
+          <div><label id="area-label" for="area">면적</label><select id="area"></select><p id="area-message" class="muted" role="status"></p></div>
+        </div>
+        <div id="price-summary" class="metrics" hidden></div>
+        <section class="panel">
+          <div class="section-head"><h3>호가·실거래 추이</h3>
+            <div id="period" class="period" aria-label="조회 기간">
+              <button id="all-period" data-days="all" hidden>전체</button><button data-days="30">30일</button><button data-days="90">90일</button><button data-days="180">180일</button>
+            </div>
+          </div>
+          <p id="coverage-summary" class="muted" aria-live="polite"></p>
+          <div id="chart" class="chart empty">목록에서 단지를 선택하세요.</div>
+          <div class="legend"><span class="legend-asking">● 호가 중앙값</span><span class="legend-transaction">◆ 실거래가</span><span>▮ 호가 표본 수</span><span>○ 수집 완료·포함 0건</span><span>빈칸 · 수집 없음</span></div>
+          <details id="comparison-detail" hidden><summary>비교 기준 및 연결 근거</summary><div id="comparison"></div></details>
+        </section>
+        <section id="detail-panel" class="panel" hidden>
+          <div class="section-head"><h3>날짜별 상세</h3><div id="asking-date-control" hidden><label for="asking-date">호가 수집일</label><select id="asking-date"></select></div></div>
+          <div id="day-detail" aria-live="polite">그래프의 점이나 호가 수집일을 선택하세요.</div>
+        </section>
+      </div>
+    </section>
+    <section id="transactions" class="standalone" hidden>
+      <h2>국토교통부 실거래 조회</h2>
+      <p class="muted">단지와 전용면적을 선택해 월별 매매 기록을 조회합니다.</p>
+      <div class="panel">
+        <form id="molit-form"><label for="molit-query">단지명 또는 읍·면·동</label>
+          <div class="search"><input id="molit-query" maxlength="120" placeholder="예: 부영 또는 노형동" required><button>검색</button></div>
+        </form>
+        <div class="selectors">
+          <div><label for="molit-source">국토교통부 단지</label><select id="molit-source" disabled><option value="">검색 후 선택</option></select></div>
+          <div><label for="molit-area">전용면적</label><select id="molit-area" disabled><option value="">단지 선택 후 선택</option></select></div>
+        </div>
+        <p id="molit-status" class="muted" role="status"></p>
+        <div id="molit-history"></div>
+      </div>
+    </section>
+    <section id="quality-view" class="standalone" hidden>
+      <h2>데이터 품질</h2>
+      <p id="last-day" class="muted">마지막 정상 수집일 확인 중</p>
+      <div class="panel"><h3>수집 현황</h3><div id="quality" role="status">품질 요약을 불러오는 중…</div>
+        <h3 class="divider">집계 기준</h3><p id="quality-policy"></p>
+      </div>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
