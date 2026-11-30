@@ -7,7 +7,7 @@ from .asking import classify_run
 from .rules import median_krw
 
 DAY = timedelta(days=1)
-POLICY = 'kcr-ad-changes-2'
+POLICY = 'kcr-ad-changes-3'
 
 
 def _percent(delta, base):

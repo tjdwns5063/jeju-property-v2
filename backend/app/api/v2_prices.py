@@ -19,6 +19,8 @@ from ..domain.rules import AREA_TOLERANCE_M2, KST, transaction_window_bounds
 from ..domain.asking import classify_run, classify_runs, select_area
 from collections import Counter, defaultdict
 
+ASKING_POLICY_VERSION = "kcr-asking-detail-area-2026-11"
+
 router = APIRouter(prefix="/api/v2", tags=["v2-price-domain"])
 
 
@@ -205,7 +207,7 @@ def complex_comparison(
             "reference_date": ref_day.isoformat() if ref_day is not None else None,
             "area_m2": str(area_m2),
             "source_area_id": area_id,
-            "asking_policy_version": "kcr-asking-1b-2026-11",
+            "asking_policy_version": ASKING_POLICY_VERSION,
             "asking_evidence_note": "이관 payload 저장 시각은 개별 V1 상세 수집 시각이나 전체 변경 이력을 증명하지 않습니다.",
             "area_tolerance_m2": str(AREA_TOLERANCE_M2),
             "transaction_window_days": (ref_day - start_date).days + 1 if start_date else window_days,
@@ -244,7 +246,7 @@ def asking_availability() -> dict:
                 SELECT d.day, d.run_id, o.source_complex_id, o.source_area_id, o.listing_id
                 FROM v2.daily_complete_list_run d
                 JOIN v2.crawl_run r ON r.id=d.run_id
-                JOIN v2.listing_observation_area_quality o ON o.run_id=d.run_id
+                JOIN v2.listing_price_area o ON o.run_id=d.run_id
                 WHERE d.day BETWEEN %s AND %s
                   AND (r.scope_json->'duplicate_audit'->>'conflicting_offer_count')::int = 0
                   AND o.source_complex_id IS NOT NULL AND o.source_area_id IS NOT NULL
@@ -329,7 +331,7 @@ def data_quality() -> dict:
             result['asking_decisions'] = dict(reasons)
             result['asking_days'] = asking_days
             result['asking_area_age_days'] = availability
-            result['asking_policy_version'] = 'kcr-asking-1b-2026-11'
+            result['asking_policy_version'] = ASKING_POLICY_VERSION
             result['asking_evidence_note'] = '이관 payload 저장 시각은 개별 V1 상세 수집 시각이나 전체 변경 이력을 증명하지 않습니다.'
         if result["latest_complete_list_day"] is not None:
             result["latest_complete_list_day"] = result["latest_complete_list_day"].isoformat()
@@ -360,7 +362,12 @@ def asking_observation_evidence(run_id: int, listing_id: int | None = None,
             'source_complex_id': r['source_complex_id'], 'source_area_id': r['source_area_id'],
             'evidence_grade': r['evidence_grade'], 'payload_id': r['evidence_payload_id'],
             'payload_sha256': r['evidence_sha256'], 'evidence_reason': r['evidence_reason'],
-            'exclusion_reason': r['exclusion_reason']
+            'exclusion_reason': r['exclusion_reason'],
+            'exclusive_area_m2': r['exclusive_area_m2'], 'area_status': r['effective_area_status'],
+            'area_basis': r['area_basis'], 'area_detail_status': r['area_detail_status'],
+            'area_detail_payload_id': r['area_detail_payload_id'],
+            'area_detail_fetched_at': r['area_detail_fetched_at'],
+            'description_area_candidate_m2': r['description_area_candidate_m2']
         } for r in rows],
         'evidence_note': '이관 payload 저장 시각은 개별 상세 수집 시각이나 전체 변경 이력을 증명하지 않습니다.'}
     except Exception as exc:

@@ -154,8 +154,8 @@ def asking_exclusion_reason(*, evidence_grade: str, complex_exists: bool,
         return "SOURCE_UNVERIFIED"
     if not complex_exists:
         return "COMPLEX_NOT_FOUND"
-    if area_status == "CARD_AREA_CONFLICT":
-        return "CARD_AREA_CONFLICT"
+    if area_status in ("CARD_AREA_CONFLICT", "DETAIL_AREA_CONFLICT"):
+        return area_status
     if not source_area_id or area_matches != 1 or area_status != "VERIFIED" or not area_consistent:
         return "AREA_UNVERIFIED"
     if trade_type != "매매":

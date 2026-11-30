@@ -38,6 +38,7 @@ services:
         bind:
           create_host_path: false
       - ./db/migrations/0009_official_daily_review.sql:/docker-entrypoint-initdb.d/0009_official_daily_review.sql:ro
+      - ./db/migrations/0011_kcr_detail_area.sql:/docker-entrypoint-initdb.d/0011_kcr_detail_area.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U jeju_v2 -d jeju_property_v2"]
       interval: 5s

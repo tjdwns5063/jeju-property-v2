@@ -43,7 +43,7 @@ def classify_runs(conn, run_ids: list[int], *, source_complex_id: str | None = N
           AND r.provider='KCR' AND r.kind='LIST_COLLECTION' AND r.finished_at IS NOT NULL AS complete_run,
         (r.scope_json->'duplicate_audit'->>'conflicting_offer_count') IS NOT NULL AS duplicate_audited,
         COALESCE((r.scope_json->'duplicate_audit'->>'conflicting_offer_count')::int, 0) <> 0 AS duplicate_conflict
-      FROM v2.listing_observation_area_quality o JOIN v2.listing l ON l.id=o.listing_id
+      FROM v2.listing_price_area o JOIN v2.listing l ON l.id=o.listing_id
       JOIN v2.crawl_run r ON r.id=o.run_id WHERE o.run_id=ANY(%s::bigint[])
         AND (%s::text IS NULL OR o.source_complex_id=%s)
         AND (%s::bigint[] IS NULL OR o.listing_id=ANY(%s::bigint[]))

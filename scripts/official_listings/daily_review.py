@@ -13,7 +13,7 @@ from scripts.official_listings import official_listing_trial as trial
 from scripts.official_listings.official_listing_review import automatic_evidence
 from scripts.official_listings.apply_official_listing_review import import_reviews, require
 
-POLICY = 'official-daily-building-v2'
+POLICY = 'official-daily-detail-area-v3'
 BASELINE = trial.ROOT / 'artifacts/official-listing-review-20261122/summary.json'
 
 
@@ -45,9 +45,9 @@ def review(conn, day, apply):
             AND m.match_status='CONFIRMED' AND m.valid_to IS NULL
           GROUP BY 1 HAVING count(*)=1
         )
-        SELECT l.source_offer_id, o.trade_type, o.effective_area_status, x.oid,
+        SELECT l.source_offer_id, o.trade_type, o.effective_area_status, o.area_basis, x.oid,
                old.official_id AS baseline_id, prior.official_id AS prior_id, prior.decision AS prior_decision, current.method, current.official_id AS current_id
-        FROM v2.listing_observation_area_quality o JOIN v2.listing l ON l.id=o.listing_id
+        FROM v2.listing_price_area o JOIN v2.listing l ON l.id=o.listing_id
         LEFT JOIN x ON x.primary_kcr_apt_idx=o.source_complex_id
         LEFT JOIN v2.official_listing_mapping old ON old.listing_id=l.id AND old.run_id=57
           AND old.decision='LINKED'
@@ -72,8 +72,8 @@ def review(conn, day, apply):
         reason = d['reason']
         if r['method']:
             outcome = 'EXISTING' if oid == r['current_id'] else 'EXISTING_REVIEW'
-        elif r['effective_area_status'] == 'CARD_AREA_CONFLICT':
-            outcome = 'CARD_AREA_CONFLICT'
+        elif r['effective_area_status'] in ('CARD_AREA_CONFLICT', 'DETAIL_AREA_CONFLICT'):
+            outcome = r['effective_area_status']
         elif oid and (r['prior_decision'] in ('DEFERRED', 'EXCLUDED') or
                       any(ref and ref != oid for ref in (r['oid'], r['prior_id']))):
             outcome = 'CHANGED_REVIEW'
@@ -89,7 +89,9 @@ def review(conn, day, apply):
             cohort[outcome] += 1
             if not r['oid']:
                 cohort_without[outcome] += 1
-    summary.update(policy=POLICY, outcomes=dict(counts), baseline_sales=dict(cohort),
+    sale_areas = Counter(row['area_basis'] or row['effective_area_status']
+                         for row in rows if row['trade_type'] == '매매')
+    summary.update(policy=POLICY, sale_area_counts=dict(sale_areas), outcomes=dict(counts), baseline_sales=dict(cohort),
                    baseline_sales_without_crosswalk=dict(cohort_without))
     if apply:
         if batch:

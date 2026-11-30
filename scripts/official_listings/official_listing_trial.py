@@ -156,7 +156,7 @@ def observations(conn, run_id):
             SELECT o.listing_id, l.source_offer_id, o.source_complex_id, o.observed_at,
                    o.exclusive_area_m2, o.effective_area_status AS area_status, o.raw_payload_id,
                    p.raw_json->>'raw_title' AS name
-            FROM v2.listing_observation_area_quality o
+            FROM v2.listing_price_area o
             JOIN v2.listing l ON l.id=o.listing_id
             LEFT JOIN v2.source_payload p ON p.id=o.raw_payload_id
             WHERE o.run_id=%s AND l.provider='KCR'
@@ -195,7 +195,7 @@ def compare(conn, day, matcher, codes, reference):
     results = []
     for row in observations(conn, run["run_id"]):
         clues = detail_clues(row["raw_body"], row, codes)
-        if row["detail_status"] == "IDENTITY_CONFLICT" or row["area_status"] == "CARD_AREA_CONFLICT":
+        if row["detail_status"] == "IDENTITY_CONFLICT" or row["area_status"] in ("CARD_AREA_CONFLICT", "DETAIL_AREA_CONFLICT"):
             clues = replace(clues, conflict=True)
         decision = matcher.decide(clues)
         expected = reference.get(row["source_complex_id"])

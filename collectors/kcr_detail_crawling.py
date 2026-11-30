@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 import requests
 from bs4 import BeautifulSoup
 
+from .detail_area import detail_area_evidence, store_detail_area
 from .kcr_parsers import PARSER_VERSION, parse_kcr_detail_metadata, parse_listing_match_fields
 from .v2_store import (db_connect, require_write_permission, store_payload,
                        touch_detail_state)
@@ -66,15 +67,18 @@ def select_targets(limit):
             WITH latest AS (SELECT run_id FROM v2.daily_complete_list_run ORDER BY day DESC LIMIT 1)
             SELECT l.id AS listing_id,l.source_offer_id
             FROM v2.listing l
-            JOIN v2.listing_observation o ON o.listing_id=l.id
+            JOIN v2.listing_price_area o ON o.listing_id=l.id
             JOIN latest x ON x.run_id=o.run_id
             LEFT JOIN v2.listing_detail_fetch_state s ON s.listing_id=l.id
             WHERE l.provider='KCR'
-              AND (l.source_complex_id IS NULL OR l.source_area_id IS NULL)
+              AND (l.source_complex_id IS NULL OR l.source_area_id IS NULL
+                   OR o.effective_area_status IN ('CARD_AREA_CONFLICT','DETAIL_AREA_CONFLICT'))
               AND (s.listing_id IS NULL OR (s.next_retry_at IS NOT NULL AND s.next_retry_at<=now()))
             -- Prefer never-tried, newly discovered offers.  Sorting numeric
             -- offer IDs ASC repeatedly selected legacy-era low IDs first.
-            ORDER BY (l.source_complex_id IS NULL) DESC,
+            ORDER BY (o.trade_type='매매' AND o.price_amount_krw>0
+                      AND o.effective_area_status<>'VERIFIED') DESC,
+                     (l.source_complex_id IS NULL) DESC,
                      (s.listing_id IS NULL) DESC,
                      l.first_seen_at DESC NULLS LAST,
                      l.source_offer_id DESC,
@@ -106,6 +110,9 @@ def apply_detail(offer_id,result):
                             WHERE provider='KCR' AND source_offer_id=%s FOR UPDATE""",(offer_id,)).fetchone()
         if not l:
             raise ValueError(f'V2에 없는 매물번호: {offer_id}')
+        new_complex=metadata.get('kcr_apt_idx')
+        if new_complex and l['source_complex_id'] and l['source_complex_id'] != new_complex:
+            status='IDENTITY_CONFLICT'
         payload_id=None
         if result.get('html') is not None:
             payload_id=store_payload(
@@ -118,15 +125,20 @@ def apply_detail(offer_id,result):
                           'detail_fetch_status':status},
                 source_uri=f'{DETAIL_HOST}/offer/{offer_id}',fetched_at=now,
             )
-        new_complex=metadata.get('kcr_apt_idx')
-        if new_complex and l['source_complex_id'] and l['source_complex_id'] != new_complex:
-            status='IDENTITY_CONFLICT'
-            retry=now+timedelta(days=30)
+            area = detail_area_evidence(result['html'], offer_id, {
+                'kcr_apt_idx': new_complex, 'detail_fetch_status': status,
+            })
+            store_detail_area(conn, l['id'], payload_id, area)
         if status=='FETCHED_WITH_COMPLEX':
+            # Keep an explicitly selected ID only if the detail does not contradict it.
+            selected_type = metadata.get('kcr_area_id')
+            if area['status'] == 'DETAIL_AREA_CONFLICT' or (
+                    area['exclusive_m2'] is not None and area['source_area_id'] != selected_type):
+                selected_type = None
             conn.execute("""UPDATE v2.listing SET
                   source_complex_id=COALESCE(source_complex_id,%s),
                   source_area_id=COALESCE(source_area_id,%s)
-                WHERE id=%s""",(new_complex,metadata.get('kcr_area_id'),l['id']))
+                WHERE id=%s""",(new_complex,selected_type,l['id']))
         # A valid fetched HTML without an apt ID is still an HTTP success, but
         # NEVER a successful identity check. Preserve full HTML for replay.
         touch_detail_state(conn,l['id'],status=status,

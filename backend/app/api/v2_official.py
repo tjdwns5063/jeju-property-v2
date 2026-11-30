@@ -53,21 +53,41 @@ ASKING_HISTORY = f"""
         GROUP BY c.primary_kcr_apt_idx
         HAVING count(*) = 1
     ),
-    observations AS (
-        SELECT CASE WHEN m.decision IS NULL THEN x.official_id ELSE m.official_id END AS official_id,
-               d.day, l.source_offer_id, o.exclusive_area_m2,
-               CASE WHEN d.legacy_batch_id IS NULL THEN o.price_amount_krw
-                    ELSE parts[1]::bigint * 100000000 + coalesce(parts[2]::bigint, 0) * 10000
-                         + coalesce(parts[3]::bigint, 0) * 10000 END AS price_amount_krw
-        FROM daily d
-        JOIN v2.listing_observation_area_quality o ON o.run_id = d.run_id
-        JOIN v2.listing l ON l.id = o.listing_id AND l.provider = 'KCR'
-        LEFT JOIN v2.official_listing_mapping m
+    linked AS (
+        SELECT o.*, m.official_id, d.day, d.finished_at, d.legacy_batch_id AS daily_legacy_batch_id
+        FROM v2.official_listing_mapping m
+        JOIN v2.listing_price_area o
           ON (o.run_id, o.listing_id, o.raw_payload_id)
            = (m.run_id, m.listing_id, m.observation_payload_id)
-        LEFT JOIN crosswalk x ON x.primary_kcr_apt_idx = o.source_complex_id
+        JOIN daily d ON d.run_id = o.run_id
+        WHERE m.decision = 'LINKED'
+        UNION ALL
+        SELECT o.*, x.official_id, d.day, d.finished_at, d.legacy_batch_id AS daily_legacy_batch_id
+        FROM crosswalk x
+        JOIN v2.listing_price_area o ON o.source_complex_id = x.primary_kcr_apt_idx
+        JOIN daily d ON d.run_id = o.run_id
+        WHERE NOT EXISTS (
+            SELECT 1 FROM v2.official_listing_mapping m
+            WHERE (m.run_id, m.listing_id, m.observation_payload_id)
+                = (o.run_id, o.listing_id, o.raw_payload_id)
+        )
+          AND NOT EXISTS (
+            SELECT 1 FROM v2.official_register_conflict h
+            WHERE (h.run_id,h.observation_payload_id,h.official_id)
+                = (o.run_id,o.raw_payload_id,x.official_id)
+        )
+    ),
+    observations AS (
+        SELECT o.official_id,
+               o.day, l.source_offer_id, o.exclusive_area_m2, o.area_basis,
+               o.area_detail_payload_id, o.area_detail_fetched_at,
+               CASE WHEN o.daily_legacy_batch_id IS NULL THEN o.price_amount_krw
+                    ELSE parts[1]::bigint * 100000000 + coalesce(parts[2]::bigint, 0) * 10000
+                         + coalesce(parts[3]::bigint, 0) * 10000 END AS price_amount_krw
+        FROM linked o
+        JOIN v2.listing l ON l.id = o.listing_id AND l.provider = 'KCR'
         LEFT JOIN v2.source_payload p
-          ON d.legacy_batch_id IS NOT NULL AND p.fetched_at = d.finished_at
+          ON o.daily_legacy_batch_id IS NOT NULL AND p.fetched_at = o.finished_at
          AND p.content_type = 'application/vnd.v1-kcr-listing-archive+json'
          AND p.raw_json->>'raw_id' = 'KCR_' || l.source_offer_id
         CROSS JOIN LATERAL (
@@ -75,17 +95,17 @@ ASKING_HISTORY = f"""
                               '^(?:([0-9]{{1,7}})억(?:([0-9]{{1,4}})만)?|([0-9]{{1,7}})만)원?$') AS parts
         ) price
         WHERE o.effective_area_status = 'VERIFIED' AND o.exclusive_area_m2 > 0
-          AND (m.decision = 'LINKED' OR (m.decision IS NULL AND x.official_id IS NOT NULL))
           AND (
-            (d.legacy_batch_id IS NULL AND o.trade_type = '매매'
+            (o.daily_legacy_batch_id IS NULL AND o.trade_type = '매매'
              AND o.price_provenance = 'SOURCE_PARSED' AND o.price_parse_status = 'PARSED')
-            OR (d.legacy_batch_id IS NOT NULL
+            OR (o.daily_legacy_batch_id IS NOT NULL
                 AND p.raw_json->>'raw_html' ~ '<span class="trade">[[:space:]]*매매[[:space:]]*</span>'
                 AND regexp_replace(p.raw_json->>'raw_price', '[[:space:],]', '', 'g') =
                     regexp_replace(o.raw_price, '[[:space:],]', '', 'g'))
           )
     )
-    SELECT DISTINCT official_id, day, source_offer_id, exclusive_area_m2, price_amount_krw
+    SELECT DISTINCT official_id, day, source_offer_id, exclusive_area_m2, price_amount_krw,
+           area_basis, area_detail_payload_id, area_detail_fetched_at
     FROM observations
     WHERE price_amount_krw > 0
 """
@@ -276,7 +296,8 @@ def official_asking_days(official_id: OfficialId, area_m2: Area | None = None,
 
 def asking_listings(conn, official_id: str, day: date, area_m2: Decimal | None) -> list[dict]:
     return conn.execute(f"""
-        SELECT source_offer_id, price_amount_krw, exclusive_area_m2
+        SELECT source_offer_id, price_amount_krw, exclusive_area_m2, area_basis,
+               area_detail_payload_id, area_detail_fetched_at
         FROM ({ASKING_HISTORY}) a
         WHERE official_id = %s AND day = %s
           AND (%s::numeric IS NULL OR exclusive_area_m2 = %s)
@@ -300,6 +321,9 @@ def official_asking_listings(official_id: OfficialId, day: date, area_m2: Area |
             "source_offer_id": row["source_offer_id"],
             "price_amount_krw": str(row["price_amount_krw"]),
             "exclusive_area_m2": area_key(row["exclusive_area_m2"]),
+            "area_basis": row["area_basis"],
+            "area_detail_payload_id": row["area_detail_payload_id"],
+            "area_detail_fetched_at": row["area_detail_fetched_at"],
         } for row in rows],
     }
 

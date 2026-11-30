@@ -47,6 +47,7 @@ def test_three_apis_use_the_same_included_observations(monkeypatch):
     quality = client.get('/api/v2/data-quality').json()
     assert daily['days'][0]['sample_size'] == compare['asking']['sample_count'] == 1
     assert daily['days'][0]['median_krw'] == compare['asking']['median_krw'] == '300'
+    assert compare['asking_policy_version'] == quality['asking_policy_version'] == 'kcr-asking-detail-area-2026-11'
     assert quality['asking_decisions'] == {'INCLUDED':1, 'SOURCE_UNVERIFIED':1}
     assert quality['asking_area_age_days'] == {'100': {'a': 0}}
 
@@ -57,7 +58,8 @@ def test_evidence_limit_is_bounded():
 
 
 def test_daily_listing_details_only_include_same_area_and_policy(monkeypatch):
-    rows = [dict(price_amount_krw=300, exclusion_reason=None, source_complex_id='100', source_area_id='a', source_offer_id='1', exclusive_area_m2=84.9),
+    rows = [dict(price_amount_krw=300, exclusion_reason=None, source_complex_id='100', source_area_id='a', source_offer_id='1', exclusive_area_m2=84.9,
+                 area_basis='DETAIL_EXCLUSIVE', area_detail_payload_id=123, area_detail_fetched_at=None),
             dict(price_amount_krw=100, exclusion_reason='SOURCE_UNVERIFIED', source_complex_id='100', source_area_id='a', source_offer_id='2', exclusive_area_m2=84.9),
             dict(price_amount_krw=200, exclusion_reason=None, source_complex_id='100', source_area_id='b', source_offer_id='3', exclusive_area_m2=84.9)]
     class DayDB(DB):
@@ -73,5 +75,6 @@ def test_daily_listing_details_only_include_same_area_and_policy(monkeypatch):
     monkeypatch.setattr(main, 'select_area', lambda *args: 'a')
     response = TestClient(app).get('/api/v2/complexes/kcr/100/asking-listings?day=2026-11-19&area_m2=84.9&source_area_id=a')
     assert response.status_code == 200
-    assert response.json()['items'] == [{'source_offer_id': '1', 'price_amount_krw': '300', 'exclusive_area_m2': '84.9'}]
+    assert response.json()['items'] == [{'source_offer_id': '1', 'price_amount_krw': '300', 'exclusive_area_m2': '84.9',
+        'area_basis': 'DETAIL_EXCLUSIVE', 'area_detail_payload_id': 123, 'area_detail_fetched_at': None}]
     assert response.json()['sample_size'] == 1

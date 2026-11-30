@@ -85,7 +85,7 @@ $('basis-kcr').hidden = !official;
 $('catalog-basis').textContent = official ? '한국부동산원 공적 단지' : '제주교차로 단지';
 $('area-label').textContent = official ? '전용면적' : '원천 면적형';
 $('quality-policy').textContent = official
-  ? '공적 단지에 연결된 전용면적과 원문 매매 호가를 사용합니다. 같은 날짜에 두 수집본이 있으면 V2 정상 수집본을 사용합니다.'
+  ? '공적 단지에 연결된 매매 광고의 호가를 집계합니다. 전용면적은 수집 당시의 광고 상세 또는 검증된 단지 면적형에서 확인합니다. 같은 날짜에 두 수집본이 있으면 V2 정상 수집본을 사용합니다.'
   : '중복 검증을 통과한 완료 수집일의 매물 중 출처와 원천 면적형이 확인되며, 원천에서 파싱한 양수 매매 호가가 있는 관측을 포함합니다.';
 async function loadCatalog() {
   $('catalog-retry').hidden = true;
@@ -447,7 +447,7 @@ async function showDay(day) {
       const sorted = [...data.items].sort((a, b) => direction * (a.price_amount_krw - b.price_amount_krw));
       $('listing-results').innerHTML = sorted.map(item => `
         <div class="listing"><span>매물번호 ${esc(item.source_offer_id)}</span>
-          <strong>${money(item.price_amount_krw)}</strong><span>전용 ${number(item.exclusive_area_m2)}㎡</span></div>
+          <strong>${money(item.price_amount_krw)}</strong><span>전용 ${number(item.exclusive_area_m2)}㎡${item.area_basis === 'DETAIL_EXCLUSIVE' ? ' · 상세 확인' : item.area_basis === 'KCR_AREA_TYPE' ? ' · 단지 면적형' : ''}</span></div>
       `).join('') || '통계에 포함된 매물이 없습니다.';
     };
     $('listing-sort').onchange = renderListings;

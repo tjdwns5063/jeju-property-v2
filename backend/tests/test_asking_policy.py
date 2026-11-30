@@ -99,7 +99,7 @@ def test_current_listing_change_does_not_rewrite_historical_observation():
     class DB:
         def __init__(self, current): self.current = current
         def execute(self, sql, params):
-            if 'FROM v2.listing_observation_area_quality o JOIN' in sql:
+            if 'FROM v2.listing_price_area o JOIN' in sql:
                 assert 'l.source_complex_id' not in sql
                 return Cursor([dict(listing_id=1, source_offer_id='123', legacy_raw_id='raw',
                     source_complex_id='456', source_area_id='9', observed_at=NOW,
@@ -123,7 +123,7 @@ def test_duplicate_legacy_payloads_do_not_multiply_observations():
         def fetchall(self): return self.rows
     class DB:
         def execute(self, sql, params):
-            if 'FROM v2.listing_observation_area_quality o JOIN' in sql:
+            if 'FROM v2.listing_price_area o JOIN' in sql:
                 return Cursor([dict(listing_id=1, source_offer_id='123', legacy_raw_id='raw',
                     source_complex_id='456', source_area_id='9', observed_at=NOW,
                     effective_area_status='VERIFIED', trade_type='매매', price_provenance='SOURCE_PARSED',

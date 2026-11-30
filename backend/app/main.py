@@ -107,7 +107,10 @@ def asking_listings(apt_idx: str, day: date, area_m2: Decimal = Query(gt=0),
                 "source_area_id": area_id, "sample_size": len(included),
                 "items": [{"source_offer_id": r['source_offer_id'],
                            "price_amount_krw": str(r['price_amount_krw']),
-                           "exclusive_area_m2": str(r['exclusive_area_m2'])}
+                           "exclusive_area_m2": str(r['exclusive_area_m2']),
+                           "area_basis": r['area_basis'],
+                           "area_detail_payload_id": r['area_detail_payload_id'],
+                           "area_detail_fetched_at": r['area_detail_fetched_at']}
                           for r in included]}
     except HTTPException:
         raise
