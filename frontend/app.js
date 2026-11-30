@@ -51,6 +51,10 @@ const catalog = [];
 const duplicateLabels = new Set();
 const catalogLabel = item => JSON.stringify([item.name, displayAddress(item)]);
 let askingAvailability;
+const availabilityPath = official ? catalogPath + '/asking-availability' : '/asking-availability';
+function periodAvailability() {
+  return state.range ? state.range.availability : askingAvailability;
+}
 $('all-period').hidden = !official;
 document.querySelectorAll('#period [data-days]').forEach(button => {
   const active = (button.dataset.days === 'all' ? null : Number(button.dataset.days)) === state.days;
@@ -58,13 +62,21 @@ document.querySelectorAll('#period [data-days]').forEach(button => {
   button.setAttribute('aria-pressed', String(active));
 });
 function hasAskingData(complex, key) {
-  const areas = askingAvailability?.[complexId(complex)] || {};
+  const areas = periodAvailability()?.[complexId(complex)] || {};
   const limit = state.days ?? Infinity;
   return key === undefined
     ? Object.values(areas).some(age => age < limit)
     : areas[key] < limit;
 }
 const noRegion = '지역 정보 없음';
+function clearComplex(message) {
+  state.complex = null;
+  state.areas = [];
+  ++state.request;
+  $('selection').hidden = true;
+  $('area').replaceChildren();
+  clearAnalysis(message);
+}
 function complexRegion(item) {
   return displayAddress(item)?.match(/(?:^|\s)[가-힣]+시\s+([^\s]+[읍면동])(?:\s|$)/)?.[1] || noRegion;
 }
@@ -72,9 +84,7 @@ $('region').onchange = () => {
   state.region = $('region').value;
   $('query').value = '';
   if (state.complex && state.region && complexRegion(state.complex) !== state.region) {
-    state.complex = null; state.areas = []; ++state.request;
-    $('selection').hidden = true; $('area').innerHTML = '';
-    clearAnalysis('단지와 면적형을 선택하세요.');
+    clearComplex('단지와 면적형을 선택하세요.');
   }
   renderCatalog();
 };
@@ -92,7 +102,6 @@ async function loadCatalog() {
   $('region-message').textContent = '단지 목록을 불러오는 중…';
   const items = [];
   const pageSize = official ? 500 : 100;
-  const availabilityPath = official ? catalogPath + '/asking-availability' : '/asking-availability';
   const availabilityRequest = api(availabilityPath).catch(() => null);
   try {
     for (let offset = 0; ; offset += pageSize) {
@@ -129,9 +138,11 @@ async function loadCatalog() {
     const requested = target.get(official ? 'official_complex' : 'complex');
     const complex = requested ? catalog.find(item => String(complexId(item)) === requested) :
       official && !state.complex && !state.region && !$('query').value && catalog.find(item => hasAskingData(item));
-    if (complex && (official || state.range || hasAskingData(complex))) {
+    if (complex && hasAskingData(complex)) {
       await selectComplex(complex, target.get('area'));
       renderCatalog();
+    } else if (requested && complex && !state.complex && periodAvailability()) {
+      clearAnalysis('이 단지는 선택한 기간에 호가가 없습니다. 다른 단지를 선택하세요.');
     }
     if (official) {
       $('last-day').textContent = `마지막 정상 수집일 ${availability.latest_complete_list_day || '없음'}`;
@@ -149,18 +160,21 @@ function renderCatalog() {
   const items = catalog.filter(item => (!state.region || complexRegion(item) === state.region) &&
     (!query || [item.name, item.address, item.road_address, ...(item.aliases || [])]
       .some(value => value?.toLowerCase().includes(query))));
-  const availabilityLabel = state.range ? '' : askingAvailability
-    ? `${state.days ? '최근 ' + state.days + '일' : '전체 기간'} 호가 있음 ${number(items.filter(item => hasAskingData(item)).length)}개`
+  const period = state.range ? '지정 기간' : state.days ? `최근 ${state.days}일` : '전체 기간';
+  const availabilityLabel = periodAvailability()
+    ? `${period} 호가 있음 ${number(items.filter(item => hasAskingData(item)).length)}개`
+    : state.range?.error ? '호가 확인 실패 · 날짜 지정에서 다시 적용하세요.'
     : '호가 데이터 확인 중';
   $('region-message').textContent = `${state.region || '전체 지역'} · 단지 ${number(items.length)}개${availabilityLabel ? ` · ${availabilityLabel}` : ''}`;
   $('results').innerHTML = items.map((item, i) => {
     const identifier = duplicateLabels.has(catalogLabel(item)) ? ` · 단지 ID ${esc(complexId(item))}` : '';
     const areaCount = official ? '' : ` · 면적형 ${item.verified_area_type_count}개`;
-    const availability = state.range || hasAskingData(item) ? '' : askingAvailability ? ' · 기간 내 호가 없음' : ' · 확인 중';
-    return `<button type="button" class="result" ${(official || state.range || hasAskingData(item)) ? '' : 'disabled'} aria-pressed="${complexId(item) === complexId(state.complex)}" data-index="${i}"><strong>${esc(item.name || '이름 없음')}</strong><span>${esc(displayAddress(item) || '주소 없음')}${identifier}${areaCount}${availability}</span></button>`;
+    const available = hasAskingData(item);
+    const availability = available ? '' : periodAvailability() ? ' · 기간 내 호가 없음' : ' · 호가 미확인';
+    return `<button type="button" class="result" ${available ? '' : 'disabled'} aria-pressed="${available && complexId(item) === complexId(state.complex)}" data-index="${i}"><strong>${esc(item.name || '이름 없음')}</strong><span>${esc(displayAddress(item) || '주소 없음')}${identifier}${areaCount}${availability}</span></button>`;
   }).join('') || '조건에 맞는 단지가 없습니다.';
   $('results').scrollTop = 0;
-  $('results').querySelectorAll('button').forEach(button => button.onclick = () => {
+  $('results').querySelectorAll('button:enabled').forEach(button => button.onclick = () => {
     $('results').querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
     button.setAttribute('aria-pressed', 'true');
     selectComplex(items[button.dataset.index]);
@@ -168,6 +182,7 @@ function renderCatalog() {
 }
 loadCatalog();
 async function selectComplex(complex, requestedArea = null) {
+  if (!hasAskingData(complex)) return;
   state.complex = complex; state.areas = []; ++state.request;
   $('selection').hidden = false; $('complex-name').textContent = complex.name || '이름 없음'; $('complex-address').textContent = displayAddress(complex) || '주소 없음';
   $('area').innerHTML = ''; $('area').disabled = true; $('area-message').textContent = '면적형을 불러오는 중…'; clearAnalysis('면적형을 선택하세요.');
@@ -177,7 +192,7 @@ async function selectComplex(complex, requestedArea = null) {
     state.areas = data.items;
     renderAreaOptions();
     const index = state.areas.findIndex(area => String(areaId(area)) === requestedArea);
-    if (index >= 0 && (official || state.range || hasAskingData(complex, requestedArea))) $('area').value = String(index);
+    if (index >= 0 && (official || hasAskingData(complex, requestedArea))) $('area').value = String(index);
     if (official || index >= 0) loadAnalysis();
   } catch (error) { if (state.complex === complex) $('area-message').textContent = error.message; }
 }
@@ -185,14 +200,14 @@ function renderAreaOptions() {
   const select = $('area');
   const previous = select.value;
   select.innerHTML = (official ? '<option value="all">전체 면적</option>' : '<option value="">면적형 선택</option>') + state.areas.map((area, i) => {
-    const available = official || state.range || hasAskingData(state.complex, areaId(area));
+    const available = official || hasAskingData(state.complex, areaId(area));
     const label = official ? `전용 ${esc(area.exclusive_area_m2)}㎡` :
       `${esc(area.name || '면적형')} · 전용 ${esc(area.exclusive_area_m2)}㎡ · ID ${esc(area.source_area_id)}`;
     return `<option value="${i}" ${available ? '' : 'disabled'}>${label}${available ? '' : ' · 기간 내 호가 없음'}</option>`;
   }).join('');
   const selected = [...select.options].find(option => option.value === previous && !option.disabled);
   if (selected) select.value = previous;
-  select.disabled = official || state.range ? !state.areas.length : !state.areas.some(area => hasAskingData(state.complex, areaId(area)));
+  select.disabled = official ? !state.areas.length : !state.areas.some(area => hasAskingData(state.complex, areaId(area)));
   $('area-message').textContent = select.disabled ? '조회 가능한 면적 기록이 없습니다.' : '';
 }
 $('area').onchange = loadAnalysis;
@@ -200,7 +215,7 @@ function setRangeEditor(open) {
   $('date-range').hidden = !open;
   $('custom-period').setAttribute('aria-expanded', String(open));
 }
-function applyPeriod(button, range = null) {
+async function applyPeriod(button, range = null) {
   state.range = range;
   state.days = range || button.dataset.days === 'all' ? null : Number(button.dataset.days);
   setRangeEditor(Boolean(range));
@@ -208,7 +223,31 @@ function applyPeriod(button, range = null) {
     b.classList.toggle('active', b === button);
     b.setAttribute('aria-pressed', String(b === button));
   });
-  if (askingAvailability) renderCatalog();
+  if (range) {
+    ++state.request;
+    $('selection').hidden = true;
+    clearAnalysis('지정 기간의 호가를 확인하는 중…');
+    renderCatalog();
+    const params = new URLSearchParams({start_date: range.start, as_of: range.end});
+    try {
+      const data = await api(`${availabilityPath}?${params}`);
+      if (state.range !== range) return;
+      range.availability = data.asking_area_age_days;
+    } catch (error) {
+      if (state.range !== range) return;
+      range.error = true;
+      clearComplex(error.message);
+      renderCatalog();
+      return;
+    }
+  }
+  if (state.complex && !hasAskingData(state.complex)) {
+    clearComplex('선택한 단지는 이 기간에 호가가 없습니다. 다른 단지를 선택하세요.');
+    renderCatalog();
+    return;
+  }
+  $('selection').hidden = !state.complex;
+  renderCatalog();
   if (state.complex && state.areas.length) renderAreaOptions();
   loadAnalysis();
 }
@@ -229,6 +268,7 @@ $('date-range').onsubmit = event => {
 };
 async function loadAnalysis() {
   const request = ++state.request;
+  if (state.complex && !hasAskingData(state.complex)) return;
   if ($('area').value === '') {
     clearAnalysis(state.complex ? '면적형을 선택하세요.' : '단지와 면적형을 선택하세요.');
     return;

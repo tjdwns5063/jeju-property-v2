@@ -235,9 +235,11 @@ def complex_comparison(
 
 
 @router.get("/asking-availability")
-def asking_availability() -> dict:
+def asking_availability(start_date: date | None = None, as_of: date | None = None) -> dict:
     """Find the latest eligible day per complex and source area."""
-    today = datetime.now(KST).date()
+    validate_start_date(start_date, as_of)
+    end = as_of or datetime.now(KST).date()
+    start = start_date or end - timedelta(days=min(364, end.toordinal() - 1))
     availability = defaultdict(dict)
     parsed_details = {}
     try:
@@ -254,14 +256,14 @@ def asking_availability() -> dict:
                   AND o.price_provenance='SOURCE_PARSED' AND o.price_parse_status='PARSED'
                   AND o.price_amount_krw>0
                 ORDER BY d.day DESC, d.run_id, o.listing_id
-            """, (today - timedelta(days=364), today)).fetchall()
+            """, (start, end)).fetchall()
             runs = {}
             for row in candidates:
                 key = (row['day'], row['run_id'])
                 pair = (row['source_complex_id'], row['source_area_id'])
                 runs.setdefault(key, {}).setdefault(pair, []).append(row['listing_id'])
             for (day, run_id), pairs in runs.items():
-                age = (today - day).days
+                age = (end - day).days
                 pending = {pair: ids for pair, ids in pairs.items()
                            if pair[1] not in availability.get(pair[0], {})}
                 while pending:

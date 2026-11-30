@@ -223,19 +223,22 @@ def official_catalog(query: Annotated[str, Query(max_length=120)] = "",
 
 
 @router.get("/official-complexes/asking-availability")
-def official_asking_availability() -> dict:
+def official_asking_availability(start_date: date | None = None, as_of: date | None = None) -> dict:
+    validate_start_date(start_date, as_of)
     with connection() as conn:
         day = latest_day(conn)
         if day is None:
             return {"asking_area_age_days": {}, "latest_complete_list_day": None}
+        end = as_of or day
         rows = conn.execute(f"""
             SELECT official_id, exclusive_area_m2, max(day) AS day
             FROM ({ASKING_HISTORY}) a
+            WHERE day BETWEEN %s AND %s
             GROUP BY official_id, exclusive_area_m2
-        """).fetchall()
+        """, (start_date or date.min, end)).fetchall()
     availability = {}
     for row in rows:
-        availability.setdefault(row["official_id"], {})[area_key(row["exclusive_area_m2"])] = (day - row["day"]).days
+        availability.setdefault(row["official_id"], {})[area_key(row["exclusive_area_m2"])] = (end - row["day"]).days
     return {"asking_area_age_days": availability, "latest_complete_list_day": day.isoformat()}
 
 
