@@ -48,6 +48,14 @@
           </form>
           <p id="coverage-summary" class="muted" aria-live="polite"></p>
           <div id="chart" class="chart empty">목록에서 단지를 선택하세요.</div>
+          <template id="chart-inspection">
+            <div class="price-guide" aria-hidden="true" hidden><span></span></div>
+            <div class="marker-tooltip" role="tooltip" id="marker-tooltip" hidden>
+              <strong class="marker-kind"></strong>
+              <b class="marker-price"></b>
+              <span class="marker-detail"></span>
+            </div>
+          </template>
           <div class="legend"><span class="legend-asking">● 호가 중앙값</span><span class="legend-transaction">◆ 실거래가</span><span>▮ 호가 표본 수</span><span>○ 수집 완료·포함 0건</span><span>빈칸 · 수집 없음</span></div>
           <details id="comparison-detail" hidden><summary>비교 기준 및 연결 근거</summary><div id="comparison"></div></details>
         </section>
@@ -80,6 +88,7 @@
       </div>
     </section>
   </main>
+  <script src="chart-inspection.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -342,7 +342,8 @@ function renderDays(days, transactions, allHistory, range) {
   const dateMs = date => Date.parse(`${date}T00:00:00Z`);
   const startMs = dateMs(start), duration = Math.max(dateMs(end) - startMs, 1);
   const x = date => start === end ? (left + right) / 2 : left + (dateMs(date) - startMs) / duration * (right - left);
-  const y = value => 190 - (Number(value) - low) / (high - low) * 150;
+  const top = 40, bottom = 190;
+  const y = value => bottom - (Number(value) - low) / (high - low) * (bottom - top);
 
   // 호가 선은 관측일이 연속된 구간만 연결한다.
   let askingPaths = '', segment = [];
@@ -358,13 +359,13 @@ function renderDays(days, transactions, allHistory, range) {
   });
   flush();
   const askingDots = datedDays.map((day, i) => !validChartPrice(day.median_krw) ? '' :
-    `<circle class="day-point" data-index="${i}" data-date="${esc(day.date)}" tabindex="0" role="button" aria-label="${esc(day.date)} 호가 중앙값 ${money(day.median_krw)}, ${number(day.sample_size)}건" cx="${x(chartDate(day.date))}" cy="${y(day.median_krw)}" r="4.5" fill="#1c8065"><title>${esc(day.date)} 호가 중앙값 · ${money(day.median_krw)} · ${number(day.sample_size)}건</title></circle>`).join('');
+    `<circle class="day-point" data-index="${i}" data-date="${esc(day.date)}" tabindex="0" role="button" aria-label="${esc(day.date)} 호가 중앙값 ${money(day.median_krw)}, ${number(day.sample_size)}건" cx="${x(chartDate(day.date))}" cy="${y(day.median_krw)}" r="4.5" fill="#1c8065"/>`).join('');
 
   // 실거래는 호가 수집 여부와 관계없이 계약일에 각각 표시한다. 점을 선으로 이어 시세가 연속된 듯 보이지 않게 한다.
-  const tradeDots = visibleTrades.map(trade => {
+  const tradeDots = visibleTrades.map((trade, i) => {
     const cx = x(trade.chart_date), cy = y(trade.amount_krw);
     const label = `${trade.chart_date} 실거래 ${money(trade.amount_krw)} · ${number(trade.sample_count ?? 1)}건`;
-    return `<path class="transaction-point" fill="#dc7047" stroke="#fff" stroke-width="1.5" tabindex="0" role="button" aria-label="${esc(label)}" d="M ${cx} ${cy-7} l 7 7 -7 7 -7 -7 Z"><title>${esc(label)}</title></path>`;
+    return `<path class="transaction-point" data-index="${i}" fill="#dc7047" stroke="#fff" stroke-width="1.5" tabindex="0" role="button" aria-label="${esc(label)}" d="M ${cx} ${cy-7} l 7 7 -7 7 -7 -7 Z"/>`;
   }).join('');
   const maxSamples = Math.max(1, ...datedDays.map(day => Number(day.sample_size) || 0));
   const barWidth = Math.min(12, Math.max(1, (right - left) / totalDays));
@@ -386,13 +387,23 @@ function renderDays(days, transactions, allHistory, range) {
     : `<text x="6" y="255">${esc(start)}</text><text x="${right}" y="255" text-anchor="end">${esc(end)}</text>`;
   $('detail-panel').hidden = false;
   $('chart').className = 'chart';
-  $('chart').innerHTML = `<svg viewBox="0 0 ${width} 265" preserveAspectRatio="none"
+  $('chart').innerHTML = `<div class="chart-plot"><svg viewBox="0 0 ${width} 265" preserveAspectRatio="none"
       role="group" aria-label="날짜별 호가 중앙값과 계약일별 실거래가">
       <line x1="${left}" y1="190" x2="${right}" y2="190" stroke="#cbdcd4"/>
       <g fill="#617770" font-size="12">
         <text x="5" y="42">${axisPrice(high)}</text><text x="5" y="190">${axisPrice(low)}</text>
         <text x="5" y="229">표본 수</text>${dateLabels}
-      </g>${askingPaths}${askingDots}${tradeDots}${samples}</svg>${notice}`;
+      </g>${askingPaths}${askingDots}${tradeDots}${samples}</svg></div>${notice}`;
+  attachChartInspection($('chart').querySelector('.chart-plot'), {left, right, top, bottom, low, high}, point => {
+    if (point.classList.contains('day-point')) {
+      const day = datedDays[point.dataset.index];
+      return {kind: '호가 중앙값', price: money(day.median_krw),
+        detail: `수집일 ${day.date} · 표본 ${number(day.sample_size)}건`};
+    }
+    const trade = visibleTrades[point.dataset.index];
+    return {kind: '실거래가', price: money(trade.amount_krw),
+      detail: `계약일 ${trade.chart_date} · 거래 ${number(trade.sample_count ?? 1)}건`};
+  });
   $('chart').querySelectorAll('.transaction-point').forEach(point => {
     point.onclick = () => {
       ++state.dayRequest;
