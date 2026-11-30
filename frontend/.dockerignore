@@ -3,6 +3,7 @@
 !nginx.conf
 !index.html
 !app.js
+!chart-inspection.js
 !style.css
 **/__pycache__/
 **/.DS_Store
