@@ -48,6 +48,9 @@ function clearAnalysis(message) {
   $('comparison-detail').hidden = $('price-summary').hidden = $('detail-panel').hidden = true;
 }
 const catalog = [];
+let housingGroup = 'apartment';
+let groupItems = [];
+const housingTypes = {apartment: ['1'], lowrise: ['2', '3']};
 const duplicateLabels = new Set();
 const catalogLabel = item => JSON.stringify([item.name, displayAddress(item)]);
 let askingAvailability;
@@ -88,6 +91,16 @@ $('region').onchange = () => {
   }
   renderCatalog();
 };
+$('housing-types').hidden = !official;
+for (const button of $('housing-types').children) {
+  button.onclick = () => {
+    if (housingGroup === button.dataset.group) return;
+    housingGroup = button.dataset.group;
+    clearComplex('목록에서 단지를 선택하세요.');
+    updateHousingGroup();
+    renderCatalog();
+  };
+}
 $('query').oninput = renderCatalog;
 $('catalog-retry').onclick = loadCatalog;
 $('basis-official').hidden = official;
@@ -114,30 +127,17 @@ async function loadCatalog() {
     }
     const uniqueItems = new Map(items.map(item => [complexId(item), item]));
     catalog.splice(0, catalog.length, ...uniqueItems.values());
-    const seenLabels = new Set();
-    duplicateLabels.clear();
-    const counts = new Map();
-    for (const item of catalog) {
-      const label = catalogLabel(item);
-      if (seenLabels.has(label)) duplicateLabels.add(label);
-      seenLabels.add(label);
-      const region = complexRegion(item);
-      counts.set(region, (counts.get(region) || 0) + 1);
-    }
-    const regions = [...counts].sort(([a], [b]) => a.localeCompare(b, 'ko'));
-    $('region').innerHTML = `<option value="">전체 지역 · ${number(catalog.length)}개</option>` + regions.map(([region, count]) =>
-      `<option value="${esc(region)}">${esc(region)} · ${number(count)}개</option>`
-    ).join('');
-    $('region').value = state.region;
-    $('region').disabled = $('query').disabled = !catalog.length;
+    const requested = target.get(official ? 'official_complex' : 'complex');
+    const linked = requested && catalog.find(item => String(complexId(item)) === requested);
+    if (official && linked) housingGroup = housingTypes.lowrise.includes(linked.housing_type) ? 'lowrise' : 'apartment';
+    updateHousingGroup();
     renderCatalog();
     const availability = await availabilityRequest;
     if (!availability?.asking_area_age_days) throw new Error('호가 데이터 상태를 확인할 수 없습니다. 다시 불러오세요.');
     askingAvailability = availability.asking_area_age_days;
     renderCatalog();
-    const requested = target.get(official ? 'official_complex' : 'complex');
-    const complex = requested ? catalog.find(item => String(complexId(item)) === requested) :
-      official && !state.complex && !state.region && !$('query').value && catalog.find(item => hasAskingData(item));
+    const complex = requested ? (groupItems.includes(linked) && (!state.region || complexRegion(linked) === state.region) && linked) :
+      official && !state.complex && !state.region && !$('query').value && groupItems.find(item => hasAskingData(item));
     if (complex && hasAskingData(complex)) {
       await selectComplex(complex, target.get('area'));
       renderCatalog();
@@ -155,9 +155,32 @@ async function loadCatalog() {
     $('quality').textContent = '품질 요약을 불러오지 못했습니다.';
   }
 }
+function updateHousingGroup() {
+  groupItems = official ? catalog.filter(item => housingTypes[housingGroup].includes(item.housing_type)) : catalog;
+  for (const button of $('housing-types').children) {
+    button.setAttribute('aria-pressed', String(button.dataset.group === housingGroup));
+  }
+  const seenLabels = new Set();
+  duplicateLabels.clear();
+  const counts = new Map();
+  for (const item of groupItems) {
+    const label = catalogLabel(item);
+    if (seenLabels.has(label)) duplicateLabels.add(label);
+    seenLabels.add(label);
+    const region = complexRegion(item);
+    counts.set(region, (counts.get(region) || 0) + 1);
+  }
+  const regions = [...counts].sort(([a], [b]) => a.localeCompare(b, 'ko'));
+  $('region').innerHTML = `<option value="">전체 지역 · ${number(groupItems.length)}개</option>` + regions.map(([region, count]) =>
+    `<option value="${esc(region)}">${esc(region)} · ${number(count)}개</option>`
+  ).join('');
+  if (!counts.has(state.region)) state.region = '';
+  $('region').value = state.region;
+  $('region').disabled = $('query').disabled = !groupItems.length;
+}
 function renderCatalog() {
   const query = $('query').value.trim().toLowerCase();
-  const items = catalog.filter(item => (!state.region || complexRegion(item) === state.region) &&
+  const items = groupItems.filter(item => (!state.region || complexRegion(item) === state.region) &&
     (!query || [item.name, item.address, item.road_address, ...(item.aliases || [])]
       .some(value => value?.toLowerCase().includes(query))));
   const period = state.range ? '지정 기간' : state.days ? `최근 ${state.days}일` : '전체 기간';

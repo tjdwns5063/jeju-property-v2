@@ -198,7 +198,7 @@ def latest_day(conn) -> date | None:
 
 def official_complex(conn, official_id: str) -> dict:
     item = conn.execute("""
-        SELECT official_id, name, address, road_address, aliases
+        SELECT official_id, name, address, road_address, aliases, housing_type
         FROM v2.official_complex WHERE official_id = %s
     """, (official_id,)).fetchone()
     if item is None:
@@ -212,7 +212,7 @@ def official_catalog(query: Annotated[str, Query(max_length=120)] = "",
                      offset: Annotated[int, Query(ge=0)] = 0) -> dict:
     with connection() as conn:
         items = conn.execute("""
-            SELECT official_id, name, address, road_address, aliases
+            SELECT official_id, name, address, road_address, aliases, housing_type
             FROM v2.official_complex
             WHERE %s = '' OR concat_ws(' ', name, address, road_address, array_to_string(aliases, ' '))
                 ILIKE '%%' || %s || '%%'

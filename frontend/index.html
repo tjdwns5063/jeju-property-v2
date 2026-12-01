@@ -20,6 +20,10 @@
       <aside class="catalog">
         <h2>단지 목록</h2>
         <div class="basis"><span id="catalog-basis"></span><a id="basis-kcr" href="?basis=kcr" hidden>교차로 기준으로</a><a id="basis-official" href="?" hidden>공적 기준으로</a></div>
+        <div id="housing-types" role="group" aria-label="단지 유형" hidden>
+          <button type="button" data-group="apartment" aria-pressed="true">아파트</button>
+          <button type="button" data-group="lowrise" aria-pressed="false">연립 및 다세대</button>
+        </div>
         <label for="region">읍·면·동</label>
         <select id="region" disabled><option value="">전체 지역</option></select>
         <label for="query">단지명 또는 주소</label>
