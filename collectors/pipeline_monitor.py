@@ -1,4 +1,7 @@
 """Run the read-only collection check independently of the collection scheduler."""
+import os
+from pathlib import Path
+from urllib.request import urlopen
 import json
 import subprocess
 import sys
@@ -31,7 +34,34 @@ def check_once():
             'exit_code': result.returncode}
 
 
+def monitor_once():
+    report = check_once()
+    try:
+        with urlopen(os.getenv('API_READY_URL','http://api:8000/ready'), timeout=6) as response:
+            if json.load(response).get('status') != 'ready':
+                raise ValueError('invalid readiness response')
+        report['api_ready'] = True
+    except (OSError,ValueError):
+        report['api_ready'] = False
+    marker = Path(os.getenv('BACKUP_MARKER','/backup-status/verified'))
+    try:
+        report['backup_current'] = 0 <= time.time()-float(marker.read_text()) <= 86400
+    except (OSError, ValueError):
+        report['backup_current'] = False
+    if not (report['api_ready'] and report['backup_current']) and report['exit_code']==0:
+        report.update(status='ATTENTION',exit_code=1)
+    heartbeat = os.getenv('PIPELINE_HEARTBEAT_URL')
+    if heartbeat:
+        endpoint = heartbeat.rstrip('/') + ('/fail' if report['exit_code'] else '')
+        try:
+            with urlopen(endpoint, timeout=6) as response:
+                report['heartbeat_delivered'] = response.read(32).strip()==b'OK'
+        except (OSError,ValueError):
+            report['heartbeat_delivered'] = False
+    return report
+
+
 if __name__ == '__main__':
     while True:
-        print(json.dumps(check_once(), ensure_ascii=False), flush=True)
-        time.sleep(15 * 60)
+        print(json.dumps(monitor_once(), ensure_ascii=False), flush=True)
+        time.sleep(5 * 60)

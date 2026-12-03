@@ -81,7 +81,7 @@ def restore(path):
         else:
             raise RuntimeError('Isolated PostgreSQL did not start')
         with path.open('rb') as archive:
-            subprocess.run(target + ['pg_restore', *DB, '--exit-on-error', '--single-transaction'],
+            subprocess.run(target + ['pg_restore', *DB, '--exit-on-error', '--no-acl', '--no-owner', '--single-transaction'],
                            stdin=archive, check=True)
         return manifest(['docker', 'exec', '-i', *READ_ONLY, cid])
     finally:

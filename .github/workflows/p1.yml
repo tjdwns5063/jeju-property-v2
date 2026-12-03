@@ -1,0 +1,42 @@
+name: P1 regression
+on: [pull_request, push]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PYTHONPATH: backend:.
+      V2_ISOLATED_LOCK_TEST: 'YES'
+      V2_TRANSACTION_ISOLATED_TEST: 'YES'
+      V2_AREA_TEST_DSN: postgresql://jeju_v2@127.0.0.1:55439/jeju_property_v2
+      COMPLEX_IDENTITY_AUDIT_TEST_DSN: postgresql://jeju_v2@127.0.0.1:55439/jeju_complex_identity_audit
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install --upgrade pip
+      - run: pip install './backend[dev]' -r collectors/requirements.txt pip-audit
+      - name: Prepare disposable PostgreSQL with synthetic fixtures
+        run: |
+          docker run -d --name regression -p 127.0.0.1:55439:5432 -p 127.0.0.1:55440:5432 \
+            -e POSTGRES_USER=jeju_v2 -e POSTGRES_DB=jeju_property_v2 -e POSTGRES_HOST_AUTH_METHOD=trust \
+            -v "$PWD/db:/migrations:ro" postgres:16
+          for i in {1..60}; do
+            if docker exec regression pg_isready -h localhost -U jeju_v2; then break; fi
+            sleep 1
+          done
+          docker exec -e PGDATABASE=jeju_property_v2 -e PGUSER=jeju_v2 regression sh /migrations/migrate.sh
+          docker exec -e PGDATABASE=jeju_property_v2 -e PGUSER=jeju_v2 regression sh /migrations/migrate.sh
+          docker exec -e PGDATABASE=jeju_property_v2 -e PGUSER=jeju_v2 -e V2_API_PASSWORD=fixture-api \
+            -e V2_COLLECTOR_PASSWORD=fixture-collector regression psql -X -f /migrations/roles.sql
+          docker exec regression createdb -U jeju_v2 jeju_complex_identity_audit
+          docker exec regression psql -X -v ON_ERROR_STOP=1 -U jeju_v2 -d jeju_complex_identity_audit -f /migrations/audit/complex_identity_v1.sql
+      - run: python -m pytest -q tests backend/tests scripts/tests
+      - run: node --test tests/test_price_ui.cjs tests/test_price_browser.cjs
+      - run: pip-audit --skip-editable

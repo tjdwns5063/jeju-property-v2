@@ -52,3 +52,21 @@ def test_automatic_check_never_reports_success_on_failure(monkeypatch, failure, 
     monkeypatch.setattr(subprocess, 'run', run)
     report = pipeline_monitor.check_once()
     assert (report['status'], report['exit_code'], report['error_type']) == ('UNAVAILABLE', 2, error_type)
+
+
+@pytest.mark.parametrize('status,path,healthy', [(0,'',True),(1,'/fail',True),(0,'/fail',False)])
+def test_external_heartbeat_reports_partial_failures(monkeypatch,tmp_path,status,path,healthy):
+    import io
+    import time
+    marker = tmp_path/'verified'
+    marker.write_text(str(time.time() if healthy else 0))
+    monkeypatch.setenv('BACKUP_MARKER',str(marker))
+    monkeypatch.setenv('PIPELINE_HEARTBEAT_URL','https://example.invalid/check')
+    monkeypatch.setattr(pipeline_monitor,'check_once',lambda:{'status':'OK','exit_code':status})
+    calls = []
+    def respond(url,timeout):
+        calls.append(url)
+        return io.BytesIO(b'{"status":"ready"}' if url.endswith('/ready') else b'OK')
+    monkeypatch.setattr(pipeline_monitor,'urlopen',respond)
+    report = pipeline_monitor.monitor_once()
+    assert report['heartbeat_delivered'] and calls[-1]=='https://example.invalid/check'+path

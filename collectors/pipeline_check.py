@@ -31,6 +31,12 @@ def inspect(conn, first_day, last_day, now, spool_root):
         days.append({'date': day, 'kcr': check_kcr(conn, day, now),
                      'molit': check_molit(conn, day, now)})
         day += timedelta(days=1)
+    for entry in days:
+        run_id = entry['kcr'].get('observation_run_id')
+        if run_id and entry['kcr']['status'] == 'COMPLETE':
+            entry['review_published'] = conn.execute(
+                'SELECT EXISTS(SELECT FROM v2.official_daily_review WHERE run_id=%s) AS ok',
+                (run_id,)).fetchone()['ok']
     spool = check_spool(conn, spool_root)
     return {'checked_at': now, 'database': database, 'days': days, 'spool': spool}
 
@@ -40,6 +46,7 @@ def exit_code(report):
         return 2
     alarm = any(day[source]['status'] not in NO_ALARM
                 for day in report['days'] for source in ('kcr', 'molit'))
+    alarm |= any(day.get('review_published') is False for day in report['days'])
     return int(alarm or report['spool']['status'] not in {'CLEAR', 'IN_PROGRESS'})
 
 
