@@ -534,22 +534,25 @@ function renderComparison(data) {
   const descriptions = {
     CONFIRMED: '국토부 단지번호 확정 연결',
     ADDRESS_NAME_MATCH: '법정동·지번·단지명 일치',
+    CONFLICT: '지역 또는 실거래 단지번호가 충돌해 연결 보류',
     UNMAPPED: '실거래 연결 근거 없음',
     GRAPH_LINKED: '그래프 기반 실거래 연결'
   };
   const description = descriptions[mapping.status] || '실거래 단지 연결 검증 필요';
-  const keys = mapping.source_keys || mapping.graph_source_keys || [];
+  const keys = (mapping.source_keys ?? (mapping.status === 'GRAPH_LINKED' ? mapping.graph_source_keys : mapping.confirmed_source_keys)) || [];
   const identifiers = keys.map(key => [key.region_code, key.apt_seq].filter(Boolean).map(esc).join(' / '));
   const counts = mapping.total_transaction_count == null ? '' :
     `<p>전체 유효 거래 ${number(mapping.total_transaction_count)}건 · 선택 조건 ${number(mapping.selected_transaction_count)}건</p>`;
   const empty = {NO_LINK_EVIDENCE: '연결된 실거래 단지가 없습니다.', NO_VALID_TRANSACTIONS: '확정 단지번호에 유효 거래가 없습니다.',
     NO_TRANSACTIONS_IN_SELECTION: '선택한 기간·면적에 거래가 없습니다.'}[mapping.empty_reason];
-  const sources = (identifiers.length ? `<p>실거래 ID ${identifiers.join(', ')}</p>` : '') + counts +
+  const buildings = (mapping.reported_buildings || []).map(esc).join(', ');
+  const sources = (buildings ? `<p>거래 원문에 기재된 동 ${buildings}</p>` : '') + (identifiers.length ? `<p>실거래 ID ${identifiers.join(', ')}</p>` : '') + counts +
     (empty ? `<p>${empty}</p>` : '');
   const status = {
     NO_CONFIRMED_MOLIT_MAPPING: '연결된 국토부 실거래 없음',
     NO_LINK_EVIDENCE: '비교할 실거래 단지를 찾지 못했습니다.',
     NO_TRANSACTIONS_IN_SELECTION: empty || '선택 조건에 실거래가 없습니다.',
+    MAPPING_CONFLICT: '단지 연결 충돌',
     COMPARABLE: '가격 비교 가능',
     NO_COMPLETE_LIST_RUN_ON_DATE: '기준일 수집 자료 없음',
     NO_VERIFIED_ASKING: '검증된 호가 없음',
@@ -572,7 +575,15 @@ function renderComparison(data) {
   $('price-summary').innerHTML = metrics.map(([label, value, note]) =>
     `<div><span>${esc(label)}</span><strong>${esc(value)}</strong><small>${esc(note)}</small></div>`
   ).join('');
-  $('comparison').innerHTML = `<strong>${description}</strong>${sources}${tolerance}`;
+  const latestContract = (data.transaction_points || []).reduce((day, point) =>
+    point.date > day ? point.date : day, '');
+  const freshness = latestContract ? '최근 계약일 ' + esc(latestContract) : '선택 기간의 계약일 자료 없음';
+  const refresh = data.transaction_refresh;
+  const updated = refresh?.latest_success_at ? new Intl.DateTimeFormat('ko-KR', {
+    dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Seoul'
+  }).format(new Date(refresh.latest_success_at)) + ' KST' : '기록 없음';
+  const refreshNote = refresh ? `<p>선택 기간 지역 자료의 마지막 갱신 ${esc(updated)} · 최근 갱신 실패 ${number(refresh.failed_months)}개월</p>` : '';
+  $('comparison').innerHTML = `<strong>${description}</strong>${sources}${tolerance}${refreshNote}<p>${freshness}</p><p>호가 표본은 광고 수이며 같은 세대의 광고가 중복될 수 있습니다.</p>`;
 
 }
 async function loadQuality() { try { const q = await api('/data-quality'); $('last-day').textContent = `마지막 정상 수집일 ${q.latest_complete_list_day || '없음'}`; $('quality').innerHTML = `<strong>전체 완료 수집일 관측 품질</strong><p>전체 관측 ${number(q.asking_observation_count)}건 중 통계 포함 ${number(q.asking_decisions.INCLUDED || 0)}건 · 완료 수집일 ${number(q.observed_days)}일</p><p>출처 미확인 ${number(q.asking_decisions.SOURCE_UNVERIFIED || 0)}건 · 면적형 미검증 ${number(q.asking_decisions.AREA_UNVERIFIED || 0)}건</p><p>확정 실거래 원천 키 ${number(q.confirmed_molit_source_keys)}개</p>`; return q; } catch (error) { $('quality').textContent = error.message; $('last-day').textContent = '마지막 정상 수집일 확인 실패'; return {}; } }
