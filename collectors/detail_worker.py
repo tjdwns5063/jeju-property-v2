@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import signal
 import threading
 from collections import Counter
@@ -14,12 +15,9 @@ from datetime import datetime, timezone
 
 import requests
 
-from .kcr_detail_crawling import apply_detail, fetch_detail, select_targets
+from .kcr_detail_crawling import apply_detail, detail_lock, fetch_detail, postpone_requests, reserve_request, select_targets
 from .v2_store import db_connect, require_write_permission
 
-# PostgreSQL session-level advisory lock; protects concurrent *worker* replicas.
-# Do not run the one-off collector manually at the same time as this worker.
-LOCK_KEYS = (172903, 291106)
 STOP = threading.Event()
 
 
@@ -30,62 +28,57 @@ def log(message: str) -> None:
 
 def run_cycle(*, limit: int = 100, delay: float = 3.0) -> dict:
     require_write_permission()
-    with db_connect() as lock_connection:
-        row = lock_connection.execute(
-            'SELECT pg_try_advisory_lock(%s,%s) AS acquired', LOCK_KEYS
-        ).fetchone()
-        lock_connection.commit()
-        if not row['acquired']:
+    with detail_lock(db_connect) as lock_conn:
+        if lock_conn is None:
             log('다른 상세 자동수집 작업자가 실행 중이므로 이번 회차 건너뜀')
             return {'skipped_due_to_lock': True, 'selected': 0}
 
+        targets = select_targets(limit)
+        counts = Counter()
+        failed_writes = 0
+        completed = 0
+        log(f'회차 시작: 대상 {len(targets)}건 / 최대 {limit}건')
+        if not targets:
+            log('현재 목록에서 재시도 가능한 대상이 없음')
+        session = requests.Session()
         try:
-            targets = select_targets(limit)
-            counts = Counter()
-            failed_writes = 0
-            completed = 0
-            log(f'회차 시작: 대상 {len(targets)}건 / 최대 {limit}건')
-            if not targets:
-                log('현재 목록에서 재시도 가능한 대상이 없음')
-            session = requests.Session()
-            try:
-                for i, target in enumerate(targets, start=1):
-                    if STOP.is_set():
-                        log('종료 신호 감지: 다음 매물 수집 전 정지')
+            for i, target in enumerate(targets, start=1):
+                if STOP.is_set():
+                    log('종료 신호 감지: 다음 매물 수집 전 정지')
+                    break
+                offer = target['source_offer_id']
+                if not reserve_request(lock_conn, delay):
+                    break
+                try:
+                    fetched = fetch_detail(session, offer)
+                    if fetched.get("throttled"):
+                        postpone_requests(lock_conn, fetched.get("retry_after"))
+                    status = apply_detail(offer, fetched)
+                    counts[status] += 1
+                    completed += 1
+                    if fetched.get("throttled"):
                         break
-                    offer = target['source_offer_id']
-                    try:
-                        fetched = fetch_detail(session, offer)
-                        status = apply_detail(offer, fetched)
-                        counts[status] += 1
-                        completed += 1
-                        log(f'진행 {i}/{len(targets)} 매물={offer} 상태={status} '
-                            f'단지번호={(fetched.get("metadata") or {}).get("kcr_apt_idx") or "없음"}')
-                    except Exception as exc:
-                        # Unhandled HTTP/SQL parser errors are NOT silently recorded
-                        # as success. This row stays eligible for later review.
-                        failed_writes += 1
-                        log(f'실패 {i}/{len(targets)} 매물={offer}: '
-                            f'{type(exc).__name__}: {exc}')
-                    if i < len(targets):
-                        STOP.wait(delay)
-            finally:
-                session.close()
-            report = {
-                'selected': len(targets),
-                'completed': completed,
-                'failed_or_unrecorded': failed_writes,
-                'by_status': dict(counts),
-                'stopped_early': STOP.is_set(),
-            }
-            log(f'회차 종료: {json.dumps(report, ensure_ascii=False)}')
-            return report
+                    log(f'진행 {i}/{len(targets)} 매물={offer} 상태={status} '
+                        f'단지번호={(fetched.get("metadata") or {}).get("kcr_apt_idx") or "없음"}')
+                except Exception as exc:
+                    # Unhandled HTTP/SQL parser errors are NOT silently recorded
+                    # as success. This row stays eligible for later review.
+                    failed_writes += 1
+                    log(f'실패 {i}/{len(targets)} 매물={offer}: '
+                        f'{type(exc).__name__}: {exc}')
+                if i < len(targets):
+                    STOP.wait(delay)
         finally:
-            try:
-                lock_connection.execute('SELECT pg_advisory_unlock(%s,%s)', LOCK_KEYS)
-                lock_connection.commit()
-            except Exception as exc:
-                log(f'잠금 해제 통신 오류(연결 종료 시 자동 해제): {exc}')
+            session.close()
+        report = {
+            'selected': len(targets),
+            'completed': completed,
+            'failed_or_unrecorded': failed_writes,
+            'by_status': dict(counts),
+            'stopped_early': STOP.is_set(),
+        }
+        log(f'회차 종료: {json.dumps(report, ensure_ascii=False)}')
+        return report
 
 
 def main(argv=None) -> None:
@@ -98,7 +91,7 @@ def main(argv=None) -> None:
     args = parser.parse_args(argv)
     if not 1 <= args.limit <= 100:
         parser.error('--limit must be 1..100')
-    if args.delay < 2.0:
+    if not math.isfinite(args.delay) or args.delay < 2.0:
         parser.error('--delay must be >= 2 seconds')
     if args.interval_seconds < 900:
         parser.error('--interval-seconds must be >= 900')

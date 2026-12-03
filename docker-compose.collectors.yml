@@ -6,15 +6,15 @@ services:
       PGHOST: db
       PGPORT: "5432"
       PGDATABASE: jeju_property_v2
-      PGUSER: jeju_v2
-      PGPASSWORD: ${V2_DB_PASSWORD:?Set V2_DB_PASSWORD in .env}
+      PGUSER: jeju_collector
+      PGPASSWORD: ${V2_COLLECTOR_PASSWORD:-}
       V2_COLLECTOR_WRITE_ENABLED: ${V2_COLLECTOR_WRITE_ENABLED:-NO}
       V2_LIST_LOCK_FILE: /run/v2-list-lock/collection.lock
     volumes:
       - v2_list_lock:/run/v2-list-lock
     depends_on:
-      db:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     restart: "no"
 
   v2-list-scheduler:
@@ -25,8 +25,8 @@ services:
       PGHOST: db
       PGPORT: "5432"
       PGDATABASE: jeju_property_v2
-      PGUSER: jeju_v2
-      PGPASSWORD: ${V2_DB_PASSWORD:?Set V2_DB_PASSWORD in .env}
+      PGUSER: jeju_collector
+      PGPASSWORD: ${V2_COLLECTOR_PASSWORD:-}
       V2_COLLECTOR_WRITE_ENABLED: "YES"
       V2_LIST_LOCK_FILE: /run/v2-list-lock/collection.lock
       OFFICIAL_DAILY_REVIEW_ENABLED: "YES"
@@ -45,20 +45,22 @@ services:
       - v2_molit_spool:/var/lib/v2-molit
       - ${MOLIT_SPOOL_HOST_DIR:-${HOME}/Library/Application Support/jeju-property-v2/molit-spool}:/var/lib/v2-molit/spool
     depends_on:
-      db:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     restart: always
     command: ["python", "-u", "-m", "collectors.list_scheduler"]
 
   v2-pipeline-monitor:
     build: ./collectors
     environment:
+      PIPELINE_HEARTBEAT_URL: ${PIPELINE_HEARTBEAT_URL:-}
       PGHOST: db
       PGPORT: "5432"
       PGDATABASE: jeju_property_v2
-      PGUSER: jeju_v2
-      PGPASSWORD: ${V2_DB_PASSWORD:?Set V2_DB_PASSWORD in .env}
+      PGUSER: jeju_api
+      PGPASSWORD: ${V2_API_PASSWORD:-}
     volumes:
+      - ${V2_BACKUP_STATUS_DIR:-./backups/status}:/backup-status:ro
       - type: bind
         source: ${MOLIT_SPOOL_HOST_DIR:-${HOME}/Library/Application Support/jeju-property-v2/molit-spool}
         target: /spool
@@ -66,8 +68,8 @@ services:
         bind:
           create_host_path: false
     depends_on:
-      db:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     restart: always
     command: ["python", "-u", "-m", "collectors.pipeline_monitor"]
     logging:

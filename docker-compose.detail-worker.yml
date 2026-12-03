@@ -8,13 +8,13 @@ services:
       PGHOST: db
       PGPORT: "5432"
       PGDATABASE: jeju_property_v2
-      PGUSER: jeju_v2
-      PGPASSWORD: ${V2_DB_PASSWORD:?Set V2_DB_PASSWORD in .env}
+      PGUSER: jeju_collector
+      PGPASSWORD: ${V2_COLLECTOR_PASSWORD:-}
       V2_COLLECTOR_WRITE_ENABLED: "YES"
       PYTHONUNBUFFERED: "1"
     depends_on:
-      db:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     restart: unless-stopped
     init: true
     stop_grace_period: 30s

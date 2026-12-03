@@ -4,6 +4,9 @@ No V1 'is_detail_crawled = TRUE' ever written. No boolean success on 404.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+from email.utils import parsedate_to_datetime
+import math
 import argparse
 import json
 import re
@@ -20,6 +23,39 @@ from .v2_store import (db_connect, require_write_permission, store_payload,
 
 DETAIL_HOST = 'https://land.jejukcr.com'
 HEADERS = {'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'}
+
+
+LOCK_KEYS = (172903, 291106)
+
+
+@contextmanager
+def detail_lock(connect):
+    with connect() as conn:
+        acquired = conn.execute('SELECT pg_try_advisory_lock(%s,%s) AS acquired', LOCK_KEYS).fetchone()['acquired']
+        conn.commit()
+        # Closing this dedicated session releases its advisory lock.
+        yield conn if acquired else None
+
+
+def reserve_request(conn, delay):
+    with conn.transaction():
+        return conn.execute("""
+            UPDATE v2.detail_request_budget SET next_request_at=now()+%s*interval '1 second'
+            WHERE singleton AND next_request_at<=now() RETURNING singleton
+        """, (delay,)).fetchone() is not None
+
+
+def postpone_requests(conn, header):
+    try:
+        seconds = int(header)
+    except (TypeError, ValueError):
+        try:
+            seconds = (parsedate_to_datetime(header)-datetime.now(timezone.utc)).total_seconds()
+        except (TypeError, ValueError, AttributeError, OverflowError):
+            seconds = 0
+    with conn.transaction():
+        conn.execute("""UPDATE v2.detail_request_budget SET next_request_at=greatest(next_request_at,
+                        now()+%s*interval '1 second') WHERE singleton""", (max(900,seconds),))
 
 
 def analyze_detail_html(html, offer_id):
@@ -50,7 +86,8 @@ def fetch_detail(session, offer_id):
         response.raise_for_status()
     except requests.HTTPError as ex:
         return {'status':'HTTP_ERROR','http_status':getattr(ex.response,'status_code',None),
-                'html':None,'metadata':None,'error':str(ex)}
+                'html':None,'metadata':None,'error':str(ex),
+                'retry_after':response.headers.get('Retry-After'), 'throttled':response.status_code in (429,503)}
     except requests.RequestException as ex:
         return {'status':'NETWORK_ERROR','http_status':None,
                 'html':None,'metadata':None,'error':str(ex)}
@@ -64,11 +101,14 @@ def select_targets(limit):
     # rows and do not flood the remote site with all 6,339 at once.
     with db_connect() as conn:
         rows=conn.execute("""
-            WITH latest AS (SELECT run_id FROM v2.daily_complete_list_run ORDER BY day DESC LIMIT 1)
+            WITH recent AS MATERIALIZED (SELECT run_id,day FROM v2.daily_complete_list_run ORDER BY day DESC LIMIT 2),
+                 latest AS (SELECT run_id FROM recent ORDER BY day DESC LIMIT 1)
             SELECT l.id AS listing_id,l.source_offer_id
             FROM v2.listing l
             JOIN v2.listing_price_area o ON o.listing_id=l.id
             JOIN latest x ON x.run_id=o.run_id
+            LEFT JOIN v2.listing_observation previous ON previous.listing_id=l.id
+                AND previous.run_id=(SELECT run_id FROM recent ORDER BY day DESC OFFSET 1 LIMIT 1)
             LEFT JOIN v2.listing_detail_fetch_state s ON s.listing_id=l.id
             WHERE l.provider='KCR'
               AND (l.source_complex_id IS NULL OR l.source_area_id IS NULL
@@ -78,6 +118,8 @@ def select_targets(limit):
             -- offer IDs ASC repeatedly selected legacy-era low IDs first.
             ORDER BY (o.trade_type='매매' AND o.price_amount_krw>0
                       AND o.effective_area_status<>'VERIFIED') DESC,
+                     (previous.listing_id IS NULL OR (o.raw_price,o.raw_area,o.trade_type) IS DISTINCT FROM
+                      (previous.raw_price,previous.raw_area,previous.trade_type)) DESC,
                      (l.source_complex_id IS NULL) DESC,
                      (s.listing_id IS NULL) DESC,
                      l.first_seen_at DESC NULLS LAST,
@@ -163,20 +205,36 @@ def main(argv=None):
         p.error('--limit 1~100')
     if args.apply:
         require_write_permission()
-    offers=args.offers if args.offers is not None else [r['source_offer_id'] for r in select_targets(args.limit)]
-    if any(not re.fullmatch(r'\d{5,15}',str(x)) for x in offers):
+    if not math.isfinite(args.delay) or args.delay < 2 or len(args.offers or []) > 100:
+        p.error('최대 100건, 요청 간격 2초 이상')
+    if any(not re.fullmatch(r'\d{5,15}', offer) for offer in args.offers or []):
         p.error('매물번호는 숫자만 허용')
-    session=requests.Session()
+    with detail_lock(db_connect) as lock_conn:
+        if lock_conn is None:
+            print('다른 상세 수집이 실행 중입니다.')
+            return []
+        return collect_offers(args, lock_conn)
+
+
+def collect_offers(args, lock_conn):
+    offers=args.offers if args.offers is not None else [r['source_offer_id'] for r in select_targets(args.limit)]
     results=[]
-    for idx,offer in enumerate(offers):
-        info=fetch_detail(session,offer)
-        row={'offer':offer,'status':info['status'], 'http_status':info.get('http_status'),
-             'kcr_apt_idx':(info.get('metadata') or {}).get('kcr_apt_idx')}
-        if args.apply:
-            row['saved_status']=apply_detail(offer,info)
-        results.append(row)
-        if idx < len(offers)-1 and args.delay:
-            time.sleep(args.delay)
+    with requests.Session() as session:
+        for idx,offer in enumerate(offers):
+            if not reserve_request(lock_conn, args.delay):
+                break
+            info=fetch_detail(session,offer)
+            row={'offer':offer,'status':info['status'], 'http_status':info.get('http_status'),
+                 'kcr_apt_idx':(info.get('metadata') or {}).get('kcr_apt_idx')}
+            if info.get("throttled"):
+                postpone_requests(lock_conn, info.get("retry_after"))
+            if args.apply:
+                row['saved_status']=apply_detail(offer,info)
+            results.append(row)
+            if info.get("throttled"):
+                break
+            if idx < len(offers)-1 and args.delay:
+                time.sleep(args.delay)
     print(json.dumps({'mode':'APPLY' if args.apply else 'DRY_RUN',
                       'results':results},ensure_ascii=False,indent=2))
     return results

@@ -10,7 +10,8 @@ import json
 import random
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 
 import requests
 from bs4 import BeautifulSoup
@@ -116,6 +117,18 @@ def persist_list(items, context, started, finished, areas, *, run_key=None, run_
     log(f'DB 저장 시작: 수집 항목 {len(items)}건 (커밋 전까지 확정 아님)')
     with db_connect() as conn:
         if run_id is None:
+            if args.scheduled_day:
+                local_day = started_at.astimezone(ZoneInfo('Asia/Seoul')).date()
+                if local_day != args.scheduled_day:
+                    raise ValueError('Scheduled day differs from current KST day')
+                existing = guard.conn.execute("""
+                    SELECT r.id FROM v2.crawl_run r JOIN v2.daily_complete_list_run d ON d.run_id=r.id
+                    WHERE d.day=%s AND r.legacy_batch_id IS NULL AND
+                        (r.http_started_at AT TIME ZONE 'Asia/Seoul')::time >= time '21:00'
+                        AND r.scope_json->'duplicate_audit'->>'conflicting_offer_count'='0'
+                """, (local_day,)).fetchone()
+                if existing:
+                    return {'write_result': {'status':'COMPLETED','run_id':existing['id'],'reused':True}}
             run_id = create_list_run(conn, key, started, areas)
             conn.commit()
         try:
@@ -151,6 +164,7 @@ def main(argv=None):
     parser.add_argument('--delay',type=float,default=2.0)
     parser.add_argument('--apply',action='store_true',help='명시적으로 V2 DB에 기록')
     parser.add_argument('--run-key',help='운영 재시도 식별번호; 중복 실행 거절')
+    parser.add_argument('--scheduled-day', type=date.fromisoformat)
     args=parser.parse_args(argv)
     if args.max_pages is not None and args.max_pages < 1:
         parser.error('--max-pages must be >= 1')
@@ -163,6 +177,18 @@ def main(argv=None):
         run_id = None
         if args.apply:
             guard.check()
+            if args.scheduled_day:
+                local_day = started_at.astimezone(ZoneInfo('Asia/Seoul')).date()
+                if local_day != args.scheduled_day:
+                    raise ValueError('Scheduled day differs from current KST day')
+                existing = guard.conn.execute("""
+                    SELECT r.id FROM v2.crawl_run r JOIN v2.daily_complete_list_run d ON d.run_id=r.id
+                    WHERE d.day=%s AND r.legacy_batch_id IS NULL AND
+                        (r.http_started_at AT TIME ZONE 'Asia/Seoul')::time >= time '21:00'
+                        AND r.scope_json->'duplicate_audit'->>'conflicting_offer_count'='0'
+                """, (local_day,)).fetchone()
+                if existing:
+                    return {'write_result': {'status':'COMPLETED','run_id':existing['id'],'reused':True}}
             run_id = create_list_run(guard.conn, key, started_at, tuple(args.areas))
             guard.conn.commit()
         try:
