@@ -1,23 +1,44 @@
-"""V2 전용 데이터베이스 연결. Legacy DB credential은 사용하지 않는다."""
-
+"""Read-only sessions. The API shares a bounded pool across its request threads."""
+from contextlib import asynccontextmanager, contextmanager
 import os
-from contextlib import contextmanager
+
+import psycopg
+from psycopg.rows import dict_row
+
+pool = None
+
+
+def settings():
+    return {
+        'host': os.getenv('PGHOST', '127.0.0.1'),
+        'port': os.getenv('PGPORT', '5433'),
+        'dbname': os.getenv('PGDATABASE', 'jeju_property_v2'),
+        'user': os.getenv('PGUSER', 'jeju_v2'),
+        'password': os.getenv('PGPASSWORD', ''),
+        'connect_timeout': 5,
+        'row_factory': dict_row,
+        'options': '-c timezone=UTC -c default_transaction_read_only=on -c statement_timeout=15000',
+    }
+
+
+@asynccontextmanager
+async def lifespan(app):
+    from psycopg_pool import ConnectionPool
+
+    global pool
+    pool = ConnectionPool(kwargs=settings(), min_size=0, max_size=int(os.getenv('API_POOL_SIZE', '8')),
+                          timeout=5, max_waiting=32, check=ConnectionPool.check_connection, open=False)
+    pool.open()
+    try:
+        yield
+    finally:
+        pool.close()
+        pool = None
 
 
 @contextmanager
 def connection():
-    import psycopg
-
-    with psycopg.connect(
-        host=os.environ.get("PGHOST", "127.0.0.1"),
-        port=int(os.environ.get("PGPORT", "5433")),
-        dbname=os.environ.get("PGDATABASE", "jeju_property_v2"),
-        user=os.environ.get("PGUSER", "jeju_v2"),
-        password=os.environ.get("PGPASSWORD", ""),
-        options="-c timezone=UTC",
-        connect_timeout=5,
-        row_factory=psycopg.rows.dict_row,
-    ) as conn:
-        # 조회 API에서 데이터 쓰기를 금지. 별도 저장 adapter는 이 함수를 재사용하지 않는다.
-        conn.execute("SET TRANSACTION READ ONLY")
+    # Offline replay scripts also use this context manager outside FastAPI.
+    with (pool.connection() if pool is not None else psycopg.connect(**settings())) as conn:
+        conn.execute('SET TRANSACTION READ ONLY')
         yield conn

@@ -108,7 +108,7 @@ def molit_history(
             if ref_day is None:
                 return {"source": source, "status": "NO_ELIGIBLE_TRANSACTIONS",
                         "items": [], "policy_version": POLICY_VERSION}
-            start_day = ref_day - timedelta(days=days - 1)
+            start_day = ref_day - timedelta(days=min(days - 1, ref_day.toordinal() - 1))
             rows = conn.execute("""
                 SELECT contract_date, deal_amount_krw
                 FROM v2.transaction_eligible_sale

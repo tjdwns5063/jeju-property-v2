@@ -51,6 +51,8 @@ def compare_official_prices(*, has_complete_run: bool, mapping_status: str, all_
         status = "NO_COMPLETE_LIST_RUN_ON_DATE"
     elif not asking:
         status = "NO_VERIFIED_ASKING"
+    elif mapping_status == "CONFLICT":
+        status = "MAPPING_CONFLICT"
     elif mapping_status == "UNMAPPED":
         status = "NO_LINK_EVIDENCE"
     elif not transactions:

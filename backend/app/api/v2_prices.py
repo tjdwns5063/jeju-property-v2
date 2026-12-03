@@ -11,7 +11,7 @@ from decimal import Decimal
 
 from fastapi import APIRouter, HTTPException, Query
 
-from .date_range import validate_start_date
+from .date_range import enforce_row_limit, validate_start_date
 from ..db import connection
 from ..domain.graph_price_mapping import graph_price_mapping, trade_signature
 from ..domain.price_response import POLICY_VERSION, compare_prices
@@ -200,6 +200,8 @@ def complex_comparison(
             confirmed_mapping_count=len(mappings) + len(graph_scope),
             transactions=[int(row["deal_amount_krw"]) for row in transactions],
         )
+        points = Counter((row["contract_date"],int(row["deal_amount_krw"])) for row in transactions)
+        enforce_row_limit(len(points))
         if scope_drift:
             result["status"] = "GRAPH_SCOPE_REVIEW_REQUIRED"
         return {
@@ -222,9 +224,7 @@ def complex_comparison(
             **result,
             "transaction_points": [
                 {"date": day.isoformat(), "amount_krw": str(amount), "sample_count": count}
-                for (day, amount), count in sorted(Counter(
-                    (row["contract_date"], int(row["deal_amount_krw"])) for row in transactions
-                ).items())
+                for (day, amount), count in sorted(points.items())
             ],
             "note": "가격은 수집 시점의 호가와 과거 실거래의 중앙값입니다. 거래 체결일과 호가 관측일이 다르며, 미관측 날짜를 보간하지 않습니다.",
         }

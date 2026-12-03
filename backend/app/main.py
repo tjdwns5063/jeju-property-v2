@@ -6,13 +6,23 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import JSONResponse
+from psycopg.errors import QueryCanceled
+from psycopg_pool import PoolTimeout, TooManyRequests
 
-from .api.date_range import validate_start_date
-from .db import connection
+from .api.date_range import enforce_row_limit, validate_start_date
+from .db import connection, lifespan
 from .domain.rules import KST, median_krw
 from .domain.asking import classify_run, classify_runs, select_area
 
-app = FastAPI(title="Jeju Property V2", version="0.1.0")
+app = FastAPI(title="Jeju Property V2", version="0.1.0", lifespan=lifespan)
+
+
+@app.exception_handler(PoolTimeout)
+@app.exception_handler(TooManyRequests)
+@app.exception_handler(QueryCanceled)
+async def query_capacity_error(request, exc):
+    return JSONResponse(status_code=503, content={"detail": "Database query capacity exceeded"})
 
 
 @app.get("/health")
@@ -24,7 +34,9 @@ def health() -> dict[str, str]:
 def ready() -> dict[str, str]:
     try:
         with connection() as conn:
-            conn.execute("SELECT 1 FROM v2.crawl_run LIMIT 1")
+            state = conn.execute("SELECT max(version) AS version, to_regclass('v2.current_asking_fact') AS fact FROM migration.applied").fetchone()
+            if state["version"] != 15 or state["fact"] is None:
+                raise RuntimeError("Incompatible schema")
     except Exception as exc:
         raise HTTPException(status_code=503, detail="V2 database not ready") from exc
     return {"status": "ready"}
@@ -103,6 +115,7 @@ def asking_listings(apt_idx: str, day: date, area_m2: Decimal = Query(gt=0),
             included = [r for r in rows if r['exclusion_reason'] is None
                         and r['source_complex_id'] == apt_idx and area_id is not None
                         and r['source_area_id'] == area_id]
+        enforce_row_limit(len(included))
         return {"date": day.isoformat(), "observed": run is not None,
                 "source_area_id": area_id, "sample_size": len(included),
                 "items": [{"source_offer_id": r['source_offer_id'],

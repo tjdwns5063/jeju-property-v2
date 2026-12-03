@@ -80,7 +80,7 @@ def transaction_window_bounds(reference_day: date, window_days: int) -> tuple[da
 
     if window_days not in (30, 60, 90, 180, 365):
         raise ValueError("window_days must be 30, 60, 90, 180 or 365")
-    return reference_day - timedelta(days=window_days - 1), reference_day
+    return reference_day - timedelta(days=min(window_days - 1, reference_day.toordinal() - 1)), reference_day
 
 
 def choose_latest_daily_run(runs: list[tuple[int, datetime]]) -> dict[date, int]:
