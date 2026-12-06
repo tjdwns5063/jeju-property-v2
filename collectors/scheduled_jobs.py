@@ -8,7 +8,7 @@ import subprocess
 from zoneinfo import ZoneInfo
 
 KST = ZoneInfo('Asia/Seoul')
-TIMEOUTS = {'collection': 7200, 'review': 3600, 'transactions': 10800}
+TIMEOUTS = {'collection': 7200, 'review': 3600, 'ai_links': 3600, 'transactions': 10800}
 
 
 def run_due(root, jobs, *, now=None, run=subprocess.run):
@@ -31,8 +31,9 @@ def run_due(root, jobs, *, now=None, run=subprocess.run):
             for name, hour, command in jobs:
                 if now.hour < hour or datetime.now(KST).date().isoformat() != day:
                     continue
-                if name == 'review' and not db.execute(
-                    "SELECT 1 FROM attempts WHERE day=? AND job='collection' AND status='DONE'", (day,)
+                prerequisite = {'review': 'collection', 'ai_links': 'review'}.get(name)
+                if prerequisite and not db.execute(
+                    "SELECT 1 FROM attempts WHERE day=? AND job=? AND status='DONE'", (day, prerequisite)
                 ).fetchone():
                     continue
                 last = db.execute('SELECT attempt,status,finished FROM attempts WHERE day=? AND job=? '

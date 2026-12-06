@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>D05 표본 독립 검토</title>
+<style>
+:root{font:16px system-ui,sans-serif;color:#203331;background:#f2f5f3}*{box-sizing:border-box}body{max-width:1360px;margin:auto;padding:clamp(12px,3vw,40px)}
+header,.bar,.fields{display:flex;gap:12px;flex-wrap:wrap;align-items:center}header{justify-content:space-between}h1{font-size:1.85rem}h2{font-size:1.2rem;margin:0 0 12px}h3{font-size:1.05rem}p{line-height:1.5}
+main{display:grid;grid-template-columns:minmax(225px,280px) minmax(0,1fr);gap:16px}section,aside{background:white;border:1px solid #ccd9d0;border-radius:10px;padding:18px;margin-bottom:14px;min-width:0}
+aside{align-self:start;position:sticky;top:10px}input,select,button,textarea{font:inherit;padding:8px;color:inherit;border:1px solid #91a49b;background:white;border-radius:5px;max-width:100%}button,summary{cursor:pointer}button:hover{background:#eaf1ed}button.primary{background:#205846;color:white}button:disabled{opacity:.55}
+label{display:grid;gap:5px;margin:8px 0}aside select,textarea{width:100%}small,.hint{color:#4a6156}.queue{height:32vh}.fields>label{flex:1 1 170px}summary{margin:10px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:28rem;overflow:auto;background:#f6f8f6;padding:10px;font:inherit;line-height:1.5}a{color:#1a644c;margin-right:12px}
+table{width:100%;border-collapse:collapse;font-size:.88rem}th,td{border-bottom:1px solid #ccd9d0;padding:7px;text-align:left;overflow-wrap:anywhere}.scroll{overflow:auto}
+#message{position:sticky;bottom:8px;background:#243e39;color:white;border-radius:6px;padding:10px}#message:empty{display:none}button[aria-current=true]{background:#e0eee4}.result{display:block;margin:5px 0;text-align:left}
+@media(max-width:740px){main{display:block}aside{position:static}.queue{height:8rem}}
+</style></head><body>
+<header><div><h1>D05 표본 독립 검토</h1><p id="progress"></p></div><div class="bar"><button id="download">검토 JSON 내보내기</button><label>검토 JSON 가져오기<input type="file" id="upload" accept=".json,application/json"></label></div></header>
+<main><aside><h2>검토 목록</h2>
+<label>대상<select id="scope"><option value="queue">인간 확인 대상</option><option value="all">전체 표본</option></select></label>
+<label>검토 상태<select id="stage"><option value="all">전체 상태</option><option value="pending">최초 판정 대기</option><option value="done">최초 판정 완료</option></select></label>
+<label>완료 건의 비교 결과<select id="filter"><option value="all">전체</option><option value="DISAGREEMENT">불일치</option><option value="UNCERTAIN">불확실·충돌</option></select></label>
+<small>불일치·불확실 필터는 최초 판정을 저장한 건에만 적용됩니다.</small>
+<label>표본 <span id="count"></span><select id="cases" size="12" class="queue"></select></label>
+<div class="bar"><button id="prev">이전</button><button id="next">다음</button></div>
+</aside><article id="work" hidden>
+<section><h2 id="heading"></h2><p id="dates" class="hint"></p>
+<div id="listingLinks"></div><h3>목록 카드</h3><pre id="listText"></pre><details><summary>목록 원본 HTML</summary><pre id="listRaw"></pre></details>
+<h3>당시 상세</h3><pre id="detailText"></pre><details><summary>상세 원본 HTML</summary><pre id="detailRaw"></pre></details><div id="extra" hidden><h3>당시 추가 상세</h3><p id="extraWhen"></p><div id="extraLinks"></div><pre id="extraText"></pre><details><summary>추가 상세 원본 HTML</summary><pre id="extraRaw"></pre></details></div></section>
+<section><h2>공식 자료 검색</h2><details><summary>자료 출처 및 링크</summary><div id="sourceLinks"></div><pre id="sources"></pre></details>
+<label>단지명 · 주소 · 공식 ID<input type="search" id="search" placeholder="원문에서 확인한 단서를 입력하세요"></label>
+<p id="hits" class="hint"></p><div id="matches"></div><div id="catalogDetail" hidden><h3 id="catalogName"></h3><div id="catalogLinks"></div><pre id="catalogBody"></pre><button id="choose">이 단지를 판정에 입력</button></div>
+<label>공시가격 전용면적 자료 검색<input type="search" id="rosterQuery" placeholder="단지명, 도로명, 필지코드 또는 공시 단지코드"></label>
+<p id="rosterHits" class="hint"></p><pre id="rosterRows" hidden></pre>
+</section><section><h2 id="formTitle">최초 독립 판정</h2>
+<p id="instructions">원문과 공식 자료를 확인한 뒤 판정을 저장하세요. 저장 후 AI·시스템 결과를 열 수 있습니다.</p>
+<div id="history" hidden><details><summary>최초 판정 및 재검토 이력</summary><pre id="historyText"></pre></details>
+<details id="compare"><summary>AI·시스템 결과와 비교</summary><div class="scroll"><table><thead><tr><th>항목</th><th>최초 독립 판정</th><th>AI</th><th>시스템</th><th>AI·시스템 비교</th></tr></thead><tbody id="compareRows"></tbody></table></div><h3>AI 판정과 근거</h3><div id="aiLinks"></div><pre id="ai"></pre><h3>시스템 동결값</h3><pre id="system"></pre><h3>비교 결과 및 대기열 사유</h3><pre id="comparison"></pre></details></div>
+<form id="decision"><div class="fields">
+<label>공식 단지 ID<input id="official_id"></label><label>외부 공식 근거 (명부 밖 ID 사용 시 필수)<input id="official_source" placeholder="공공 문서명·행 번호 또는 공식 URL"></label><label>단지 확인 상태<select id="complex_review_status" required></select></label></div>
+<div class="fields"><label>관측 전용면적 (㎡)<input id="exclusive_area_m2" type="number" step="any" min="0.0000001"></label><label>전용면적 확인 상태<select id="exclusive_review_status" required></select></label></div>
+<div class="fields"><label>공식 면적 유형 (㎡)<input id="official_area_m2" type="number" step="any" min="0.0000001"></label><label>면적 유형명<input id="unit_type" placeholder="공식 자료에 표기된 경우 입력"></label><label>공식 유형 확인 상태<select id="area_review_status" required></select></label></div>
+<div class="fields"><label>분석 포함 여부<select id="inclusion" required><option value="">선택</option><option value="INCLUDE">포함</option><option value="EXCLUDE">제외</option><option value="UNCERTAIN">미확정</option></select></label><label>분석 적격 판정<select id="analysis_eligibility" required></select></label></div>
+<label>판정 근거 및 출처<textarea id="evidence" required rows="3" placeholder="대조한 카드·상세 문구, 공식 문서 식별자·주소·면적과 판단 이유"></textarea></label>
+<button type="submit" class="primary" id="save">최초 판정 확정</button></form>
+</section></article></main><div role="status" aria-live="polite" id="message"></div>
+<script type="application/json" id="data">__D05_PAYLOAD__</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const data=JSON.parse($('data').textContent);
+const byId=(rows,id='sample_id')=>new Map(rows.map(row=>[row[id],row]));
+const packet=byId(data.packet,'case_id'), ai=byId(data.ai_results), system=byId(data.evaluator_only);
+const compared=byId(data.comparison), queue=byId(data.human_queue);
+const catalog=new Map(data.catalog.complexes.map(c=>[String(c.official_id),c]));
+const storeKey=['d05-human-v1',data.dataset_id,data.queue_sha256].join('-');
+const statuses={VERIFIED:'확인',CONFLICT:'충돌',INSUFFICIENT:'근거 부족',OUT_OF_SCOPE:'범위 밖'};
+const statusKeys=['complex_review_status','exclusive_review_status','area_review_status','analysis_eligibility'];
+const amounts=['exclusive_area_m2','official_area_m2'];
+const fieldKeys=['official_id','official_source','unit_type','inclusion','evidence',...amounts,...statusKeys];
+const auditLabels={DISAGREEMENT:'불일치',UNCERTAIN:'불확실',CONFLICT:'충돌',EXTERNAL_UNAVAILABLE:'외부 자료 미확인',AI_FLAGGED:'AI 추가 검토 요청',RANDOM_STRONG_AUDIT:'고신뢰 일치 무작위 감사'};
+for(const k of statusKeys) $(k).replaceChildren(new Option('선택',''),...Object.entries(statuses).map(([v,l])=>new Option(l,v)));
+const serialize=reviews=>({schema_version:1,dataset_id:data.dataset_id,queue_sha256:data.queue_sha256,reviews:[...reviews.values()]});
+const pretty=value=>JSON.stringify(value,null,2);
+const clean=s=>String(s??'').normalize('NFKC').toLowerCase().replace(/\s+/g,'');
+const catalogIndex=data.catalog.complexes.map(c=>[c,clean([c.name,c.address,c.road_address,c.official_id,...(c.aliases||[])].join(' '))]);
+const positionKey=storeKey+'-position';
+const rosterGroups=new Map();
+for(const r of data.catalog.price_rosters||[]){
+  const key=[r.parcel,r.complex_code,r.name,r.road,r.dong,r.area].join('|');
+  if(!rosterGroups.has(key))rosterGroups.set(key,{r,count:0,search:clean([r.parcel,r.complex_code,r.name,r.road].join(' '))});
+  rosterGroups.get(key).count++;
+}
+function searchRoster(){
+  const q=clean($('rosterQuery').value);
+  const matches=q?[...rosterGroups.values()].filter(g=>g.search.includes(q)):[];
+  $('rosterHits').textContent=q?matches.length+'개 면적·동 조합'+(matches.length>60?' · 처음 60개 표시':''):'';
+  $('rosterRows').hidden=!matches.length;
+  $('rosterRows').textContent=matches.slice(0,60).map(({r,count})=>r.name+' · '+r.area+'㎡ · '+(r.dong||'동 미표기')+' · '+r.road+' · 필지 '+r.parcel+' · 단지 '+r.complex_code+' · '+count+'호 · 대표 원천 행 '+r.row).join('\n');
+}
+$('rosterQuery').oninput=searchRoster;
+let reviews=new Map(), current=null, candidates=[], chosen=null, restoreFailed=false;
+function announce(s){$('message').textContent=s;}
+function links(node,pairs){
+  node.replaceChildren();
+  for(const [label,raw] of pairs){
+    let u;try{u=new URL(raw);}catch{continue;}
+    if(!['https:','http:'].includes(u.protocol))continue;
+    const a=document.createElement('a');a.textContent=label;a.href=u.href;a.rel='noopener noreferrer';a.target='_blank';node.append(a);
+  }
+}
+function urls(obj,path='',out=[]){
+  if(typeof obj==='string' && /^https?:\/\//i.test(obj))out.push([path||'출처 열기',obj]);
+  else if(obj && typeof obj==='object')for(const [k,v] of Object.entries(obj))urls(v,path?path+' / '+k:k,out);
+  return out;
+}
+const sourceLabels={'REB complex register':'공식 단지 명부','REB building names':'공식 동별 명부','published exclusive area in square metres':'공시가격 전용면적 원천'};
+$('sources').textContent=pretty(data.catalog.sources);
+links($('sourceLinks'),data.catalog.sources.map(s=>[sourceLabels[s.role]||s.file||'원천 열기',s.url]));
+function validate(d){
+  if(!d || d.reviewer_type!=='HUMAN' || typeof d.reviewed_at!=='string' || !Number.isFinite(Date.parse(d.reviewed_at)) || typeof d.evidence!=='string' || !d.evidence.trim())throw Error('검토자·시각·판정 근거를 확인하세요.');
+  if(statusKeys.some(k=>!Object.hasOwn(statuses,d[k])) || !['INCLUDE','EXCLUDE','UNCERTAIN'].includes(d.inclusion))throw Error('판정 상태를 선택하세요.');
+  if(d.official_id!==null && (typeof d.official_id!=='string' || !d.official_id.trim()))throw Error('공식 단지 ID를 확인하세요.');
+  if(d.official_source!=null && typeof d.official_source!=='string')throw Error('외부 공식 근거를 입력하세요.');
+  if(d.official_id!==null && !catalog.has(d.official_id) && !d.official_source?.trim())throw Error('명부 밖 단지 ID에는 확인한 공식 출처를 함께 입력하세요.');
+  if(d.unit_type!==null && typeof d.unit_type!=='string')throw Error('면적 유형명을 확인하세요.');
+  if(amounts.some(k=>d[k]!==null && !(Number.isFinite(d[k]) && d[k]>0)))throw Error('면적은 양수 또는 빈칸이어야 합니다.');
+  if(d.complex_review_status==='VERIFIED' && !d.official_id)throw Error('확인한 공식 단지 ID를 입력하세요.');
+  if(d.exclusive_review_status==='VERIFIED' && !d.exclusive_area_m2)throw Error('확인한 전용면적을 입력하세요.');
+  if(d.area_review_status==='VERIFIED' && !d.official_area_m2)throw Error('확인한 공식 면적 유형을 입력하세요.');
+  const expected={VERIFIED:'INCLUDE',OUT_OF_SCOPE:'EXCLUDE',INSUFFICIENT:'UNCERTAIN',CONFLICT:'UNCERTAIN'};
+  if(expected[d.analysis_eligibility]!==d.inclusion)throw Error('확인은 포함, 범위 밖은 제외, 근거 부족·충돌은 미확정을 선택하세요.');
+}
+function parseReviews(obj){
+  if(obj.schema_version!==1 || obj.dataset_id!==data.dataset_id || obj.queue_sha256!==data.queue_sha256 || !Array.isArray(obj.reviews))throw Error('같은 동결 표본과 감사 대기열의 검토 JSON을 선택하세요.');
+  const result=new Map();
+  for(const row of obj.reviews){
+    if(!row || !queue.has(row.sample_id) || result.has(row.sample_id) || !Array.isArray(row.revisions))throw Error('표본 ID 또는 이력 형식 오류');
+    validate(row.first);row.revisions.forEach(validate);result.set(row.sample_id,row);
+  }
+  return result;
+}
+function same(a,b){return [...fieldKeys,'reviewed_at','reviewer_type'].every(k=>(a[k]??null)===(b[k]??null));}
+function merge(a,b){
+  const result=new Map(a);
+  for(const [id,row] of b){
+    const old=result.get(id);
+    if(old && !same(old.first,row.first))throw Error(id+' 최초 판정이 달라 병합할 수 없습니다.');
+    if(old && old.revisions.slice(0,row.revisions.length).some((r,i)=>!same(r,row.revisions[i])))throw Error(id+' 재검토 이력이 충돌합니다.');
+    if(!old || row.revisions.length>old.revisions.length)result.set(id,row);
+  }
+  return result;
+}
+function stored(){const s=localStorage.getItem(storeKey);return s?parseReviews(JSON.parse(s)):new Map();}
+function persist(next){
+  if(restoreFailed)throw Error('기존 저장소를 읽을 수 없어 저장을 중단했습니다. 원래 브라우저의 검토 JSON을 확인하세요.');
+  const merged=merge(stored(),next);
+  localStorage.setItem(storeKey,JSON.stringify(serialize(merged)));reviews=merged;
+}
+function listed(id){
+  if($('scope').value==='queue' && !queue.has(id))return false;
+  const done=reviews.has(id),stage=$('stage').value,f=$('filter').value;
+  if((stage==='done' && !done)||(stage==='pending' && done))return false;
+  if(f==='all')return true;
+  if(!done)return false;
+  const r=queue.get(id)?.reasons||[];
+  return f==='DISAGREEMENT'?r.includes(f):r.some(x=>['UNCERTAIN','CONFLICT','EXTERNAL_UNAVAILABLE','AI_FLAGGED'].includes(x));
+}
+function updateList(wanted=current){
+  candidates=[...packet.keys()].filter(listed);
+  current=candidates.includes(wanted)?wanted:(candidates[0]??null);
+  $('cases').replaceChildren(...candidates.map(id=>new Option(String(id)+(reviews.has(id)?' · 완료':''),id)));
+  $('count').textContent=candidates.length+'건';if(current!==null)$('cases').value=current;
+  const i=candidates.indexOf(current);$('prev').disabled=i<=0;$('next').disabled=i<0||i===candidates.length-1;
+  $('progress').textContent='전체 '+packet.size+'건 · AI 판정 '+ai.size+'/'+packet.size+'건 · 인간 큐 완료 '+[...queue.keys()].filter(id=>reviews.has(id)).length+'/'+queue.size+'건 · 전체 인간 판정 '+reviews.size+'건';
+  render();
+  try{localStorage.setItem(positionKey,JSON.stringify({id:current,scope:$('scope').value,stage:$('stage').value,filter:$('filter').value}));}catch{}
+}
+function showSearch(){
+  const q=clean($('search').value);chosen=null;$('catalogDetail').hidden=true;$('matches').replaceChildren();$('hits').textContent='';
+  if(!q)return;
+  const rows=catalogIndex.filter(([,s])=>s.includes(q));
+  $('hits').textContent=rows.length+'개 단지'+(rows.length>30?' · 처음 30개 표시, 검색어를 좁혀 주세요.':'');
+  for(const [c] of rows.slice(0,30)){
+    const b=document.createElement('button');b.type='button';b.className='result';b.textContent=c.name+' · '+(c.address||c.road_address||'')+' · '+c.official_id;
+    b.onclick=()=>{chosen=c;$('catalogDetail').hidden=false;$('catalogName').textContent=c.name;$('catalogBody').textContent=pretty(c);links($('catalogLinks'),urls(c));};
+    $('matches').append(b);
+  }
+}
+function render(){
+  $('work').hidden=current===null;if(current===null)return;
+  const r=packet.get(current),review=reviews.get(current),d=review?.revisions.at(-1)||review?.first;
+  $('heading').textContent='표본 '+current;$('dates').textContent='목록 #'+r.list_payload_id+' · '+(r.observed_at||'시각 미상')+' / 상세 '+(r.detail_payload_id?'#'+r.detail_payload_id+' · '+r.detail_fetched_at:'자료 없음');
+  links($('listingLinks'),[['목록 출처 열기',r.list_url],['상세 출처 열기',r.detail_url]]);
+  for(const key of ['list','detail']){ $(key+'Text').textContent=r[key+'_text']||'보존된 본문 없음';$(key+'Raw').textContent=r[key+'_html']||'보존된 원문 없음';}
+  const extra=r.additional_detail;$('extra').hidden=!extra;
+  $('extraWhen').textContent=extra?'#'+extra.payload_id+' · '+extra.fetched_at:'';$('extraText').textContent=extra?.text||'';$('extraRaw').textContent=extra?.html||'';
+  links($('extraLinks'),[['추가 상세 출처 열기',extra?.url]]);
+  $('rosterQuery').value='';searchRoster();$('search').value='';showSearch();$('history').hidden=!review;$('compare').open=false;
+  $('formTitle').textContent=review?'재검토 기록':'최초 독립 판정';$('save').textContent=review?'재검토 추가':'최초 판정 확정';
+  $('instructions').textContent=review?'최초 판정이 저장되었습니다. 추가 판단은 근거와 함께 재검토 이력으로 남습니다.':'원문과 공식 자료를 확인한 뒤 판정을 저장하세요. 저장 후 AI·시스템 결과를 열 수 있습니다.';
+  $('compareRows').replaceChildren();$('aiLinks').replaceChildren();$('historyText').textContent=review?pretty(review):'';$('ai').textContent='';$('system').textContent='';$('comparison').textContent='';
+  $('decision').hidden=!queue.has(current);$('choose').hidden=!queue.has(current);
+  if(!queue.has(current)){$('formTitle').textContent='인간 확인 대상 외 표본';$('instructions').textContent='원문과 공식 자료를 열람할 수 있습니다.';}
+  for(const k of fieldKeys)$(k).value=d?.[k]??'';
+}
+$('compare').ontoggle=()=>{
+  if(!$('compare').open || !reviews.has(current))return;
+  const h=reviews.get(current).first,a=ai.get(current)||{},s=system.get(current)||{},c=compared.get(current)||{};
+  const display=(v,state)=>(v??'—')+' · '+(statuses[state]||'미기록');
+  const outcomes={MATCH:'일치',MISMATCH:'불일치',UNRESOLVED:'판단 유보'};
+  const rows=[
+    ['공식 단지',display(h.official_id,h.complex_review_status),display(a.independent_official_id,a.complex_review_status),s.official_id,c.complex],
+    ['관측 전용면적',display(h.exclusive_area_m2,h.exclusive_review_status),display(a.observed_exclusive_area_m2,a.exclusive_review_status),s.observed_exclusive_area_m2,c.exclusive_area],
+    ['공식 면적 유형',display(h.official_area_m2,h.area_review_status),display(a.official_area_m2,a.area_review_status),s.official_area_m2,c.official_area],
+    ['분석 적격',statuses[h.analysis_eligibility],statuses[a.analysis_eligibility],s.analysis_included?'포함':'제외',c.eligibility],
+  ];
+  $('compareRows').replaceChildren(...rows.map(([name,human,independent,sys,result])=>{
+    const tr=document.createElement('tr');
+    for(const value of [name,human,independent,sys,outcomes[result]||result])tr.insertCell().textContent=value??'—';
+    return tr;
+  }));
+  links($('aiLinks'),(a.evidence_sources||[]).map(s=>[s.source_name||'근거 열기',s.url]));
+  $('ai').textContent=pretty(ai.get(current)??'AI 판정 대기');$('system').textContent=pretty(system.get(current)??'시스템 값 없음');
+  const entry=queue.get(current);
+  $('comparison').textContent=pretty(compared.get(current)??'비교 대기')+'\n'+(entry?.reasons||[]).map(x=>auditLabels[x]||x).join(' · ')+(entry?'\n선정 확률 '+entry.selection_probability:'');
+};
+$('choose').onclick=()=>{if(chosen)$('official_id').value=chosen.official_id;};
+$('search').oninput=showSearch;
+for(const id of ['scope','stage','filter'])$(id).onchange=()=>updateList();
+$('cases').onchange=()=>updateList(candidates[$('cases').selectedIndex]);
+$('prev').onclick=()=>updateList(candidates[candidates.indexOf(current)-1]);
+$('next').onclick=()=>updateList(candidates[candidates.indexOf(current)+1]);
+$('decision').onsubmit=e=>{
+  e.preventDefault();
+  try{
+    const d={reviewed_at:new Date().toISOString(),reviewer_type:'HUMAN'};
+    for(const k of fieldKeys){const v=$(k).value.trim();d[k]=v?(amounts.includes(k)?Number(v):v):null;}
+    validate(d);const old=reviews.get(current);
+    const row=old?{...old,revisions:[...old.revisions,d]}:{sample_id:current,first:d,revisions:[]};
+    persist(new Map(reviews).set(current,row));updateList();announce(row.sample_id+' 판정을 저장했습니다.');
+  }catch(err){announce(err.message);}
+};
+$('download').onclick=()=>{
+  const blob=new Blob([pretty(serialize(reviews))],{type:'application/json'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='d05-human-reviews.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1500);
+};
+$('upload').onchange=async e=>{
+  const file=e.target.files[0];if(!file)return;
+  try{persist(merge(reviews,parseReviews(JSON.parse(await file.text()))));updateList();announce('검토 이력을 병합했습니다.');}
+  catch(err){announce(err.message);}finally{e.target.value='';}
+};
+try{reviews=stored();}catch(err){restoreFailed=true;announce('저장 이력을 읽을 수 없습니다. '+err.message);}
+let resume=null;
+try{
+  const view=JSON.parse(localStorage.getItem(positionKey)||'null');
+  if(view){
+    for(const key of ['scope','stage','filter'])if([...$(key).options].some(o=>o.value===view[key]))$(key).value=view[key];
+    resume=view.id;
+  }
+}catch{}
+updateList(resume);
+</script></body></html>

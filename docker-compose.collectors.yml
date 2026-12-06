@@ -30,6 +30,7 @@ services:
       V2_COLLECTOR_WRITE_ENABLED: "YES"
       V2_LIST_LOCK_FILE: /run/v2-list-lock/collection.lock
       OFFICIAL_DAILY_REVIEW_ENABLED: "YES"
+      D05_FROZEN_RUNS_DIR: /srv/artifacts/d05-ai
       MOLIT_SCHEDULE_ENABLED: "YES"
       MOLIT_SPOOL_ROOT: /var/lib/v2-molit/spool
       MOLIT_LOCK_FILE: /var/lib/v2-molit/refresh.lock
@@ -39,6 +40,8 @@ services:
       - v2_list_lock:/run/v2-list-lock
       - ./backend/app:/srv/backend/app:ro
       - ./scripts:/srv/scripts:ro
+      - ./artifacts/d05-ai:/srv/artifacts/d05-ai:ro
+      - ./artifacts/complex-r5-20261122/molit-holdout-source.json:/srv/artifacts/complex-r5-20261122/molit-holdout-source.json:ro
       - ./artifacts/complex-boundary-20261122/raw:/srv/artifacts/complex-boundary-20261122/raw:ro
       - ./artifacts/complex-identity-v2-20261122/decisions.json:/srv/artifacts/complex-identity-v2-20261122/decisions.json:ro
       - ./artifacts/official-listing-review-20261122/summary.json:/srv/artifacts/official-listing-review-20261122/summary.json:ro
