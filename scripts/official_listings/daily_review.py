@@ -2,6 +2,7 @@
 import argparse
 from collections import Counter
 from datetime import date
+from decimal import Decimal
 import json
 import os
 
@@ -17,6 +18,97 @@ POLICY = 'official-daily-detail-area-v3'
 BASELINE = trial.ROOT / 'artifacts/official-listing-review-20261122/summary.json'
 
 
+def single_candidate_policy(decision):
+    candidates = decision['candidates']
+    if decision['status'] != 'REVIEW' or len(candidates) != 1:
+        return None
+    candidate = candidates[0]
+    if decision['reason'] == 'ADDRESS_CANDIDATES_REQUIRE_REVIEW':
+        return 'official-single-address-v1'
+    if (decision['reason'] == 'NO_EXACT_ADDRESS' and candidate['name_similarity'] == 100
+            and candidate['area'] == 'MATCH' and candidate['building'] != 'CONFLICT'):
+        return 'official-single-name-area-v1'
+    return None
+
+
+def exact_address_link(d, card_address, fields, matcher, codes):
+    keys = set(d['address_keys'])
+    if not keys:
+        values = [card_address]
+        for label in ('소재지', '도로명주소', '지번주소'):
+            values.extend(fields.get(label, ()))
+        districts = set()
+        for value in values:
+            key, district = trial.recover_address(value, codes)
+            if key:
+                keys.add(key)
+            if district:
+                districts.add(district)
+        if not keys:
+            policy = single_candidate_policy(d)
+            return (policy, d['candidates'][0], []) if policy else None
+    else:
+        districts = set()
+    clues = trial.OfferClues(d['normalized_name'], frozenset(keys), building=d['building'],
+                             exclusive_area=Decimal(d['exclusive_area_m2']) if d['exclusive_area_m2'] else None,
+                             original_name=d['raw_title'])
+    candidates = matcher.decide(clues)['candidates']
+    if len(candidates) != 1:
+        return None
+    candidate = candidates[0]
+    official_districts = matcher.complexes[candidate['official_id']].districts
+    for district in districts:
+        # An eup/myeon code ending in 00 includes the ri codes under it.
+        if district not in official_districts and not (
+            district.endswith('00') and any(code[:-2] == district[:-2] for code in official_districts)
+        ):
+            return None
+    if d['reason'] == 'SOURCE_FIELDS_CONFLICT':
+        policy = 'official-address-source-conflict-v1'
+    elif candidate['area'] == 'CONFLICT' or candidate['building'] == 'CONFLICT':
+        policy = 'official-address-register-conflict-v1'
+    else:
+        policy = 'official-single-address-v1'
+    return policy, candidate, sorted(keys)
+
+
+def publish_single_candidates(conn, run_id, decisions, by_offer, inputs, apply, matcher, codes):
+    batches = {}
+    pending = [d for d in decisions if by_offer[d['offer_id']]['trade_type'] == '매매'
+               and not by_offer[d['offer_id']]['method'] and not d['official_id']]
+    payload_ids = {d['detail_payload_id'] for d in pending if not d['address_keys'] and d['detail_payload_id']}
+    details = {row['id']: row['fields'] if row['fields'] is not None else trial.parse_listing_match_fields(row['body'] or '')
+               for row in conn.execute("""
+                   SELECT id, raw_json->'listing_match_fields' AS fields,
+                          CASE WHEN NOT (raw_json ? 'listing_match_fields') THEN raw_body END AS body
+                   FROM v2.source_payload WHERE id=ANY(%s)
+               """, (list(payload_ids),))}
+    for d in pending:
+        r = by_offer[d['offer_id']]
+        if r['prior_decision'] in ('DEFERRED', 'EXCLUDED'):
+            continue
+        link = exact_address_link(d, r['card_address'], details.get(d['detail_payload_id'], {}), matcher, codes)
+        if not link:
+            continue
+        policy, candidate, keys = link
+        if not keys and r['effective_area_status'] in ('CARD_AREA_CONFLICT', 'DETAIL_AREA_CONFLICT'):
+            continue
+        oid = candidate['official_id']
+        if r['prior_id'] and r['prior_id'] != oid:
+            continue
+        if r['oid'] and not (r['oid'] == oid and d['reason'] == 'REGISTER_CONFLICT'):
+            continue
+        evidence = json.dumps(dict(reason=d['reason'], candidate=candidate,
+                                   detail_payload_id=d.get('detail_payload_id'),
+                                   address_keys=keys), ensure_ascii=False)
+        batches.setdefault(policy, []).append((d['offer_id'], d['observation_payload_id'],
+                                                oid, 'LINKED', None, evidence))
+    if apply:
+        for policy, batch in batches.items():
+            import_reviews(conn, (run_id, policy, inputs['public-15106861.download'], batch), automatic=True)
+    return {policy: len(batch) for policy, batch in batches.items()}
+
+
 def review(conn, day, apply):
     run = conn.execute("""
         SELECT d.run_id FROM v2.daily_complete_list_run d JOIN v2.crawl_run r ON r.id=d.run_id
@@ -25,18 +117,8 @@ def review(conn, day, apply):
     """, (day,)).fetchone()
     require(run, '완전 수집 실행을 확인할 수 없습니다.')
     run_id = run['run_id']
-    existing = conn.execute('SELECT summary FROM v2.official_daily_review WHERE run_id=%s',
+    existing = conn.execute('SELECT summary, decisions, inputs FROM v2.official_daily_review WHERE run_id=%s',
                             (run_id,)).fetchone()
-    if existing:
-        return existing['summary']
-    require(day >= date(2026, 11, 23), '공식 자료 확보 이후 관측이 필요합니다.')
-    inputs = trial.read_json(BASELINE)['input_sha256']
-    for name, digest in inputs.items():
-        path = trial.RELATIONSHIPS if name == 'decisions.json' else trial.RAW / name
-        require(trial.digest_file(path) == digest, f'공식 자료 변경: {name}')
-    codes = trial.legal_codes(trial.RAW)
-    cases = trial.read_json(trial.RELATIONSHIPS)['cases']
-    matcher = trial.OfficialListingMatcher(trial.load_catalog(trial.RAW, cases, codes))
     rows = conn.execute("""
         WITH x AS (
           SELECT c.primary_kcr_apt_idx, min(m.identifier_value) oid
@@ -46,8 +128,10 @@ def review(conn, day, apply):
           GROUP BY 1 HAVING count(*)=1
         )
         SELECT l.source_offer_id, o.trade_type, o.effective_area_status, o.area_basis, x.oid,
+               substring(card.raw_json->>'raw_html' from '<span class=.address.>[^<]*<em>[^<]*</em>[^<]*<em>([^<]*)</em>') AS card_address,
                old.official_id AS baseline_id, prior.official_id AS prior_id, prior.decision AS prior_decision, current.method, current.official_id AS current_id
         FROM v2.listing_price_area o JOIN v2.listing l ON l.id=o.listing_id
+        LEFT JOIN v2.source_payload card ON card.id=o.raw_payload_id
         LEFT JOIN x ON x.primary_kcr_apt_idx=o.source_complex_id
         LEFT JOIN v2.official_listing_mapping old ON old.listing_id=l.id AND old.run_id=57
           AND old.decision='LINKED'
@@ -58,9 +142,21 @@ def review(conn, day, apply):
             ORDER BY prev.finished_at DESC,m.run_id DESC LIMIT 1
         ) prior ON TRUE
         LEFT JOIN v2.official_listing_mapping current ON current.listing_id=l.id AND current.run_id=o.run_id
-        WHERE o.run_id=%s
+        WHERE o.run_id=%s AND l.provider='KCR'
     """, (run_id,)).fetchall()
     by_offer = {r['source_offer_id']: r for r in rows}
+    require(day >= date(2026, 11, 23), '공식 자료 확보 이후 관측이 필요합니다.')
+    inputs = trial.read_json(BASELINE)['input_sha256']
+    for name, digest in inputs.items():
+        path = trial.RELATIONSHIPS if name == 'decisions.json' else trial.RAW / name
+        require(trial.digest_file(path) == digest, f'공식 자료 변경: {name}')
+    codes = trial.legal_codes(trial.RAW)
+    cases = trial.read_json(trial.RELATIONSHIPS)['cases']
+    matcher = trial.OfficialListingMatcher(trial.load_catalog(trial.RAW, cases, codes))
+    if existing:
+        require(inputs == existing['inputs'], '기존 검토의 공식 자료 버전이 다릅니다.')
+        additions = publish_single_candidates(conn, run_id, existing['decisions'], by_offer, inputs, apply, matcher, codes)
+        return dict(existing['summary'], new_single_candidate_links=additions)
     reference = {r["id"]: r["v2"]["proposed_official_id"] for r in cases
                  if r["v2"]["identity"] == "CONFIRMED" and r["v2"]["relationship"] == "1:1"}
     summary, decisions = trial.compare(conn, day, matcher, codes, reference)
@@ -98,7 +194,8 @@ def review(conn, day, apply):
             import_reviews(conn, (run_id, POLICY, inputs['public-15106861.download'], batch), automatic=True)
         conn.execute('INSERT INTO v2.official_daily_review(run_id,policy,inputs,summary,decisions) VALUES (%s,%s,%s,%s,%s)',
                      (run_id, POLICY, Jsonb(inputs), Jsonb(summary), Jsonb(decisions)))
-    return summary
+    additions = publish_single_candidates(conn, run_id, decisions, by_offer, inputs, apply, matcher, codes)
+    return dict(summary, new_single_candidate_links=additions)
 
 
 def main():

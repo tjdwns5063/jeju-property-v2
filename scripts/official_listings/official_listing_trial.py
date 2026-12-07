@@ -61,6 +61,26 @@ def parse_address(value, codes, *, require_city):
     return None, None
 
 
+def recover_address(value, codes):
+    """Normalize a complete Jeju address after repeated locality or missing spaces."""
+    value = clean(value)
+    city = JEJU.match(value)
+    if not city:
+        return None, None
+    tail = value[city.end():].replace("외도1동", "외도일동")
+    tail = re.sub(r"^([^ ]+(?:동|읍|면)) (?:제주시 )?\1", r"\1", tail)
+    lot = re.match(r"^([가-힣]+(?: [가-힣0-9]+리)?)\s*(산\s*)?(\d{1,4})(?:-(\d{1,4}))?(?=\s|번지|$)", tail)
+    if lot and lot[1] in codes and int(lot[3]):
+        code = codes[lot[1]][0]
+        district = f"{code[:5]}-{code[5:]}"
+        return f"lot:{district}-{int(bool(lot[2]))}-{int(lot[3]):04}-{int(lot[4] or 0):04}", district
+    road = re.fullmatch(r"([^ ]+동) ([가-힣0-9·]+(?:로|길)(?:\s*\d+길)?)\s*(\d+)(?:-(\d+))?(?:\s.*)?", tail)
+    if road and road[1] in codes and int(road[3]):
+        code = codes[road[1]][0]
+        return f"road:{road[2].replace(' ', '')} {int(road[3])}-{int(road[4] or 0)}", f"{code[:5]}-{code[5:]}"
+    return parse_address(value, codes, require_city=True)
+
+
 def detail_clues(body, row, codes):
     fields = row.get("match_fields")
     if fields is None:

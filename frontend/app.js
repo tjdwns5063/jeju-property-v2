@@ -521,7 +521,8 @@ async function showDay(day) {
       const sorted = [...data.items].sort((a, b) => direction * (a.price_amount_krw - b.price_amount_krw));
       $('listing-results').innerHTML = sorted.map(item => `
         <div class="listing"><span>매물번호 ${esc(item.source_offer_id)}</span>
-          <strong>${money(item.price_amount_krw)}</strong><span>전용 ${number(item.exclusive_area_m2)}㎡${item.area_basis === 'DETAIL_EXCLUSIVE' ? ' · 상세 확인' : item.area_basis === 'KCR_AREA_TYPE' ? ' · 단지 면적형' : ''}</span></div>
+          <strong>${money(item.price_amount_krw)}</strong><span>전용 ${number(item.exclusive_area_m2)}㎡${item.area_basis === 'DETAIL_EXCLUSIVE' ? ' · 상세 확인' : item.area_basis === 'KCR_AREA_TYPE' ? ' · 단지 면적형' : ''}</span>
+          ${item.mapping_note ? '<span>' + esc(item.mapping_note) + '</span>' : ''}</div>
       `).join('') || '통계에 포함된 매물이 없습니다.';
     };
     $('listing-sort').onchange = renderListings;

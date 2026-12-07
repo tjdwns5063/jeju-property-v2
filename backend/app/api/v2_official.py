@@ -240,10 +240,18 @@ def official_asking_days(official_id: OfficialId, area_m2: Area | None = None,
 
 def asking_listings(conn, official_id: str, day: date, area_m2: Decimal | None) -> list[dict]:
     return conn.execute(f"""
-        SELECT source_offer_id, price_amount_krw, exclusive_area_m2, area_basis,
-               area_detail_payload_id, area_detail_fetched_at
+        SELECT a.*, CASE m.policy_version
+                   WHEN 'official-address-register-conflict-v1' THEN '주소로 연결 · 건축물대장의 동 또는 전용면적과 불일치'
+                   WHEN 'official-address-source-conflict-v1' THEN '주소로 연결 · 수집 원문 정보 충돌'
+                   WHEN 'official-single-name-area-v1' THEN '이름·면적 일치 · 정확한 주소 미확인'
+                   WHEN 'official-single-address-v1' THEN '주소 단일 후보 · 단지명·동 추가 확인 필요'
+               END AS mapping_note
         FROM ({ASKING_HISTORY}) a
-        WHERE official_id = %s AND day = %s
+        LEFT JOIN v2.official_daily_runs d ON d.day=a.day
+        LEFT JOIN v2.listing l ON l.provider='KCR' AND l.source_offer_id=a.source_offer_id
+        LEFT JOIN v2.official_listing_mapping m ON m.run_id=d.run_id AND m.listing_id=l.id
+            AND m.official_id=a.official_id
+        WHERE a.official_id = %s AND a.day = %s
           AND (%s::numeric IS NULL OR exclusive_area_m2 = %s)
         ORDER BY price_amount_krw, source_offer_id
     """, (official_id, day, area_m2, area_m2)).fetchall()
@@ -267,6 +275,7 @@ def official_asking_listings(official_id: OfficialId, day: date, area_m2: Area |
             "price_amount_krw": str(row["price_amount_krw"]),
             "exclusive_area_m2": area_key(row["exclusive_area_m2"]),
             "area_basis": row["area_basis"],
+            "mapping_note": row["mapping_note"],
             "area_detail_payload_id": row["area_detail_payload_id"],
             "area_detail_fetched_at": row["area_detail_fetched_at"],
         } for row in rows],

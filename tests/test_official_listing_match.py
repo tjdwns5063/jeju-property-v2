@@ -92,3 +92,23 @@ def test_register_pair_uses_one_identified_building():
     assert matcher.decide(offer)["candidates"][0]["title_id"] == "a"
     c.titles["c"] = RegisterBuilding("c", "101동", address, frozenset({Decimal("84")}), True)
     assert matcher.decide(offer)["candidates"][0]["area"] == "AMBIGUOUS_BUILDING"
+
+
+def test_recovered_single_address_and_conflict_publication():
+    from scripts.official_listings.daily_review import exact_address_link
+
+    c = OfficialComplex("1", "삼부", addresses={ADDRESS}, districts={"50110-12200"},
+                        complete_areas=True)
+    row = dict(address_keys=[], normalized_name="삼부", raw_title="삼부", building=None,
+               exclusive_area_m2="84", reason="NO_EXACT_ADDRESS", status="REVIEW", candidates=[])
+    fields = {"소재지": ["제주시 노형동 노형동123-4"]}
+    matcher = OfficialListingMatcher([c])
+    link = exact_address_link(row, "제주시 노형동", fields, matcher, CODES)
+    assert link[0] == "official-address-register-conflict-v1"
+    assert link[2] == [ADDRESS]
+    c.areas.add(Decimal("84"))
+    assert exact_address_link(row, "제주시 노형동", fields, matcher, CODES)[0] == "official-single-address-v1"
+    assert exact_address_link(dict(row, reason="SOURCE_FIELDS_CONFLICT"), None, fields, matcher, CODES)[0] == "official-address-source-conflict-v1"
+    assert exact_address_link(row, "제주시 노형동", {}, matcher, CODES) is None
+    other = OfficialComplex("2", "다른단지", addresses={ADDRESS})
+    assert exact_address_link(row, None, fields, OfficialListingMatcher([c, other]), CODES) is None
