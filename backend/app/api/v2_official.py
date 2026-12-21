@@ -1,6 +1,6 @@
 """Dashboard reads keyed by the public complex ID and observed exclusive area."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import date, timedelta
 from decimal import Decimal
 import re
@@ -8,8 +8,10 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Query
 
+from .identity import Identity, Mode, LOT_ADDRESS, area_types, coverage, nearest, trade_area
 from .date_range import enforce_row_limit, validate_start_date
 from ..db import connection
+from ..domain.rules import median_krw
 from ..domain.price_response import compare_official_prices
 
 router = APIRouter(prefix="/api/v2", tags=["official-complexes"])
@@ -56,35 +58,32 @@ TRANSACTIONS = f"""
       )
 """
 
-# KCR supplies two decimals and MOLIT supplies four. Attach a MOLIT area to
-# the closest asking area only within 0.01 m². A tie retains the MOLIT area.
-AREA_TOLERANCE = Decimal("0.01")
-
-
 def area_key(area: Decimal) -> str:
     return format(area.normalize(), "f")
 
 
-def asking_areas(conn, official_id: str) -> list[Decimal]:
-    rows = conn.execute(f"""
-        SELECT DISTINCT exclusive_area_m2 FROM ({ASKING_HISTORY}) a
-        WHERE official_id = %s ORDER BY exclusive_area_m2
-    """, (official_id,)).fetchall()
-    return [row["exclusive_area_m2"] for row in rows]
+def asking_areas(identity, official_id):
+    observations = identity.observations(official_id)
+    return observations, area_types(observations, identity.plans(official_id))
 
 
-def trade_area(area: Decimal, areas: list[Decimal]) -> Decimal:
-    nearby = sorted((abs(candidate - area), candidate) for candidate in areas
-                    if abs(candidate - area) <= AREA_TOLERANCE)
-    if nearby and (len(nearby) == 1 or nearby[0][0] < nearby[1][0]):
-        return nearby[0][1]
-    return area
+def comparison_inputs(conn, official_id, as_of, mode):
+    day = as_of or latest_day(conn) or date.today()
+    mode = mode or ("as_known" if as_of else "latest")
+    identity = Identity(conn, day, official_id[:5], mode)
+    if official_id not in identity.catalog:
+        raise HTTPException(status_code=404, detail="Unknown official complex at reference date")
+    identity.load_sales(official_id)
+    mapping, trades = identity.resolve(official_id)
+    observations, variants = asking_areas(identity, official_id)
+    item = identity.catalog[official_id].copy()
+    mapping.update(mode=mode, catalog_sha256=item.pop("source_sha256"),
+                   history_limitations=["PRE_AUDIT_CATALOG", "LEGACY_ACQUISITION_UNKNOWN"],
+                   area_policy="exclusive-nearest-0.01-v1")
+    return day, item, identity, observations, variants, mapping, trades
 
 
-# Shared by Python and PostgreSQL so alias uniqueness uses the same locality.
-LOT_ADDRESS = r"(?:^|\s)((?:\S+[읍면]\s+)?\S+[동리])\s+([0-9]+(?:-[0-9]+)?)\s*$"
-
-
+# Frozen D10 reference path for trade_baseline.py.
 def official_trades(conn, item: dict) -> list[dict]:
     address = re.search(LOT_ADDRESS, item["address"] or "")
     names = [re.sub(r"[\s\W_]+", "", value.lower()) for value in [item["name"], *item["aliases"]]]
@@ -159,35 +158,42 @@ def official_catalog(query: Annotated[str, Query(max_length=120)] = "",
 def official_asking_availability(start_date: date | None = None, as_of: date | None = None) -> dict:
     validate_start_date(start_date, as_of)
     with connection() as conn:
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         day = latest_day(conn)
         if day is None:
             return {"asking_area_age_days": {}, "latest_complete_list_day": None}
         end = as_of or day
-        rows = conn.execute(f"""
-            SELECT official_id, exclusive_area_m2, max(day) AS day
-            FROM ({ASKING_HISTORY}) a
-            WHERE day BETWEEN %s AND %s
-            GROUP BY official_id, exclusive_area_m2
-        """, (start_date or date.min, end)).fetchall()
+        if as_of:
+            regions = conn.execute("SELECT DISTINCT left(official_id,5) region FROM v2.official_complex")
+            rows = [r for region in regions
+                    for r in Identity(conn,end,region["region"],"as_known").observations()
+                    if not start_date or r["day"]>=start_date]
+        else:
+            rows = conn.execute(f"""
+                SELECT official_id, exclusive_area_m2, max(day) AS day
+                FROM ({ASKING_HISTORY}) a
+                WHERE day BETWEEN %s AND %s
+                GROUP BY official_id, exclusive_area_m2
+            """, (start_date or date.min, end)).fetchall()
     availability = {}
     for row in rows:
-        availability.setdefault(row["official_id"], {})[area_key(row["exclusive_area_m2"])] = (end - row["day"]).days
+        areas = availability.setdefault(row["official_id"], {})
+        key = area_key(row["exclusive_area_m2"])
+        age = (end-row["day"]).days
+        areas[key] = min(age, areas.get(key, age))
     return {"asking_area_age_days": availability, "latest_complete_list_day": day.isoformat()}
 
 
 @router.get("/official-complexes/{official_id}/areas")
-def official_areas(official_id: OfficialId) -> dict:
+def official_areas(official_id: OfficialId, as_of: date | None = None, mode: Mode | None = None) -> dict:
     with connection() as conn:
-        item = official_complex(conn, official_id)
-        areas = asking_areas(conn, official_id)
-        trades = official_trades(conn, item)
-        confirmed = conn.execute(CONFIRMED_KEYS, {"official_id":official_id}).fetchall()
-        if mapping_conflict(conn, item, confirmed, trades):
-            trades = []
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        day, item, _, _, variants, mapping, trades = comparison_inputs(conn, official_id, as_of, mode)
+    areas = set(variants) | {trade_area(r["exclu_use_ar"], variants) for r in trades}
     return {
-        "complex": item,
-        "items": [{"exclusive_area_m2": area_key(area)} for area in
-                  sorted(set(areas) | {trade_area(row["exclu_use_ar"], areas) for row in trades})],
+        "complex": item, "reference_date": day, "mapping": mapping,
+        "items": [{"exclusive_area_m2": area_key(area), "variants": variants.get(area, []),
+                   "aggregation": "EXCLUSIVE_ONLY"} for area in sorted(areas)],
     }
 
 
@@ -195,7 +201,7 @@ def official_areas(official_id: OfficialId) -> dict:
 def official_asking_days(official_id: OfficialId, area_m2: Area | None = None,
                          days: Annotated[int, Query(ge=1, le=366)] = 30,
                          as_of: date | None = None, all_history: bool = False,
-                         start_date: date | None = None) -> dict:
+                         start_date: date | None = None, mode: Mode | None = None) -> dict:
     validate_start_date(start_date, as_of)
     with connection() as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
@@ -205,7 +211,16 @@ def official_asking_days(official_id: OfficialId, area_m2: Area | None = None,
             return {"days": []}
         start_day = start_date or (date.min if all_history else
                      end_day - timedelta(days=min(days - 1, end_day.toordinal() - 1)))
-        if all_history and conn.execute("SELECT published FROM v2.price_model_state").fetchone()["published"]:
+        if as_of and mode != "latest":
+            identity = Identity(conn,end_day,official_id[:5],"as_known")
+            prices = defaultdict(list)
+            for row in identity.observations(official_id):
+                if area_m2 is None or row["exclusive_area_m2"]==area_m2:
+                    prices[row["day"]].append(row["price_amount_krw"])
+            rows = [dict(d,samples=len(prices[d["day"]]),median=median_krw(prices[d["day"]]))
+                    for d in conn.execute("SELECT day,legacy_batch_id FROM v2.official_daily_runs WHERE day BETWEEN %s AND %s",
+                                          (start_day,end_day))]
+        elif all_history and conn.execute("SELECT published FROM v2.price_model_state").fetchone()["published"]:
             rows = conn.execute(f"""
                 SELECT d.day,d.legacy_batch_id,coalesce(p.samples,0) samples,p.median
                 FROM ({DAILY_RUNS}) d LEFT JOIN v2.daily_price p
@@ -269,11 +284,20 @@ def observing_day(conn, day: date) -> bool:
 
 
 @router.get("/official-complexes/{official_id}/asking-listings")
-def official_asking_listings(official_id: OfficialId, day: date, area_m2: Area | None = None) -> dict:
+def official_asking_listings(official_id: OfficialId, day: date, area_m2: Area | None = None,
+                             as_of: date | None = None) -> dict:
+    validate_start_date(day if as_of else None, as_of)
     with connection() as conn:
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         official_complex(conn, official_id)
         observed = observing_day(conn, day)
-        rows = asking_listings(conn, official_id, day, area_m2) if observed else []
+        if as_of:
+            identity = Identity(conn,as_of,official_id[:5],"as_known")
+            rows = [dict(r,mapping_note=r["policy_version"]) for r in identity.observations(official_id)
+                    if r["day"]==day and (area_m2 is None or r["exclusive_area_m2"]==area_m2)]
+            rows.sort(key=lambda r:(r["price_amount_krw"],r["source_offer_id"]))
+        else:
+            rows = asking_listings(conn, official_id, day, area_m2) if observed else []
         enforce_row_limit(len(rows))
     return {
         "date": day.isoformat(), "observed": observed, "sample_size": len(rows),
@@ -293,60 +317,53 @@ def official_asking_listings(official_id: OfficialId, day: date, area_m2: Area |
 def official_comparison(official_id: OfficialId, area_m2: Area | None = None,
                         window_days: Annotated[int, Query(ge=1, le=366)] = 90,
                         as_of: date | None = None, all_history: bool = False,
-                         start_date: date | None = None) -> dict:
+                        start_date: date | None = None, mode: Mode | None = None) -> dict:
     validate_start_date(start_date, as_of)
     with connection() as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-        item = official_complex(conn, official_id)
-        confirmed = conn.execute(CONFIRMED_KEYS, {"official_id": official_id}).fetchall()
-        trades = official_trades(conn, item)
-        areas = asking_areas(conn, official_id) if area_m2 is not None else []
-        conflict = mapping_conflict(conn, item, confirmed, trades)
-        candidate_keys = {(r['region_code'], r['apt_seq']) for r in trades}
-        observed_buildings = sorted({r['building'] for r in trades if r['building']})
-        if conflict:
-            trades = []
-        trade_days = [row["contract_date"] for row in trades]
-        day = as_of or max(filter(None, [latest_day(conn), max(trade_days, default=None)]), default=None)
-        observed = day is not None and observing_day(conn, day)
-        rows = asking_listings(conn, official_id, day, area_m2) if observed else []
-        start = start_date or (day - timedelta(days=min(window_days - 1, day.toordinal() - 1))
-                               if day is not None and not all_history else date.min)
-        freshness = conn.execute("""
-            SELECT max(last_success_at) AS latest_success_at,
-                   count(*) FILTER (WHERE last_attempt_status='FAILED') AS failed_months
-            FROM v2.transaction_monthly_checkpoint
-            WHERE region_code=%s AND contract_month BETWEEN %s AND %s
-        """, (official_id[:5],start.isoformat()[:7].replace('-',''),
-               (day or start).isoformat()[:7].replace('-',''))).fetchone()
-    transactions = [row for row in trades if day is not None and start <= row["contract_date"] <= day
-                    and (area_m2 is None or trade_area(row["exclu_use_ar"], areas) == area_m2)]
+        day, item, identity, observations, variants, mapping, trades = comparison_inputs(
+            conn, official_id, as_of, mode)
+        observed = observing_day(conn, day)
+        rows = [r for r in observations if r["day"]==day
+                and (area_m2 is None or r["exclusive_area_m2"]==area_m2)]
+        start = start_date or (date.min if all_history else
+                    day - timedelta(days=min(window_days - 1, day.toordinal() - 1)))
+        freshness = coverage(identity.months, start, day)
+    window = [row for row in trades if start <= row["contract_date"] <= day]
+    decisions = {area: nearest(area, variants) for area in {r["exclu_use_ar"] for r in window}}
+    transactions = [r for r in window if area_m2 is None or
+                    (decisions[r["exclu_use_ar"]][0] or r["exclu_use_ar"]) == area_m2]
     points = Counter((row["contract_date"],row["deal_amount_krw"]) for row in transactions)
     enforce_row_limit(len(points))
-    mapping_status = "CONFLICT" if conflict else "CONFIRMED" if confirmed else "ADDRESS_NAME_MATCH" if trades else "UNMAPPED"
+    mapping_status = mapping["status"]
+    empty = None
+    if mapping_status == "CONFLICT":
+        empty = "CONFLICT"
+    elif mapping_status == "UNMAPPED":
+        empty = "NO_LINK_EVIDENCE"
+    elif not freshness["complete"]:
+        empty = "INCOMPLETE_COLLECTION"
+    elif window and not transactions:
+        empty = "AREA_UNMATCHED"
+    elif not transactions:
+        empty = "NO_TRANSACTIONS_IN_SELECTION" if trades else "NO_VALID_TRANSACTIONS"
+    mapping.update(selected_transaction_count=len(transactions), empty_reason=empty,
+                   area_matches=[dict(raw=area_key(raw), matched=area_key(match) if match else None,
+                                      reason=reason) for raw,(match,reason) in sorted(decisions.items())],
+                   aggregation="EXCLUSIVE_ONLY", variants=variants.get(area_m2, []))
     result = compare_official_prices(
         has_complete_run=observed, mapping_status=mapping_status, all_areas=area_m2 is None,
         asking=[row["price_amount_krw"] for row in rows],
         transactions=[row["deal_amount_krw"] for row in transactions],
     )
+    if empty=="INCOMPLETE_COLLECTION":
+        result.update(status=empty, gap_percent=None)
     return {
         "complex": item,
         "reference_date": day.isoformat() if day is not None else None,
         "transaction_refresh": freshness,
         "transaction_window_days": (day - start_date).days + 1 if start_date else (None if all_history else window_days),
-        "mapping": {
-            "status": mapping_status,
-            "source_keys": [{"region_code": region, "apt_seq": seq} for region, seq in sorted(
-                {(r["scope_key"], r["identifier_value"]) for r in confirmed} or
-                candidate_keys)],
-            "address": item["address"],
-            "reported_buildings": observed_buildings,
-            "total_transaction_count": len(trades),
-            "selected_transaction_count": len(transactions),
-            "empty_reason": None if transactions else (
-                "CONFLICT" if conflict else "NO_LINK_EVIDENCE" if not confirmed and not trades else
-                "NO_VALID_TRANSACTIONS" if not trades else "NO_TRANSACTIONS_IN_SELECTION"),
-        },
+        "mapping": mapping,
         "transaction_points": [
             {"date": contract_day.isoformat(), "amount_krw": str(amount), "sample_count": count}
             for (contract_day, amount), count in sorted(points.items())

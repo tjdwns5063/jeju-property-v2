@@ -231,8 +231,10 @@ async function selectComplex(complex, requestedArea = null) {
   $('selection').hidden = false; $('complex-name').textContent = complex.name || '이름 없음'; $('complex-address').textContent = displayAddress(complex) || '주소 없음';
   $('area').innerHTML = ''; $('area').disabled = true; $('area-message').textContent = '면적형을 불러오는 중…'; clearAnalysis('면적형을 선택하세요.');
   try {
-    const data = await api(`${complexPath(complex)}/areas`);
-    if (state.complex !== complex) return;
+    const range = state.range;
+    const query = official && range ? `?as_of=${range.end}` : '';
+    const data = await api(`${complexPath(complex)}/areas${query}`);
+    if (state.complex !== complex || state.range !== range) return;
     state.areas = data.items;
     renderAreaOptions();
     const index = state.areas.findIndex(area => String(areaId(area)) === requestedArea);
@@ -292,6 +294,10 @@ async function applyPeriod(button, range = null) {
   }
   $('selection').hidden = !state.complex;
   renderCatalog();
+  if (official && state.complex) {
+    const selected = state.areas[Number($('area').value)];
+    return selectComplex(state.complex, selected ? String(areaId(selected)) : null);
+  }
   if (state.complex && state.areas.length) renderAreaOptions();
   loadAnalysis();
 }
@@ -336,6 +342,7 @@ async function loadAnalysis() {
     if (request !== state.request) return;
     if (days !== null) params.set('days', days);
     if (comparison.reference_date) params.set('as_of', comparison.reference_date);
+    if (official && !range) params.set('mode', 'latest');
     const daily = await api(`${base}/asking-days?${params}`);
     if (request !== state.request) return;
     renderDays(daily.days, comparison.transaction_points ?? [], allHistory, range);
@@ -523,6 +530,7 @@ async function showDay(day) {
   const request = state.request, area = state.areas[Number($('area').value)];
   const params = areaParams(area);
   params.set('day', day.date);
+  if (official && state.range) params.set('as_of', state.range.end);
   const detail = $('day-detail');
   const selection = ++state.dayRequest;
   detail.textContent = `${day.date} 매물을 불러오는 중…`;
@@ -565,7 +573,9 @@ function renderComparison(data) {
   const identifiers = keys.map(key => [key.region_code, key.apt_seq].filter(Boolean).map(esc).join(' / '));
   const counts = mapping.total_transaction_count == null ? '' :
     `<p>전체 유효 거래 ${number(mapping.total_transaction_count)}건 · 선택 조건 ${number(mapping.selected_transaction_count)}건</p>`;
-  const empty = {NO_LINK_EVIDENCE: '연결된 실거래 단지가 없습니다.', NO_VALID_TRANSACTIONS: '확정 단지번호에 유효 거래가 없습니다.',
+  const empty = {AREA_UNMATCHED: '기간 내 거래와 선택한 전용면적이 대응하지 않습니다.',
+    INCOMPLETE_COLLECTION: '일부 월의 수집이 불완전해 거래 건수가 잠정치입니다.',
+    NO_LINK_EVIDENCE: '연결된 실거래 단지가 없습니다.', NO_VALID_TRANSACTIONS: '확정 단지번호에 유효 거래가 없습니다.',
     NO_TRANSACTIONS_IN_SELECTION: '선택한 기간·면적에 거래가 없습니다.'}[mapping.empty_reason];
   const buildings = (mapping.reported_buildings || []).map(esc).join(', ');
   const sources = (buildings ? `<p>거래 원문에 기재된 동 ${buildings}</p>` : '') + (identifiers.length ? `<p>실거래 ID ${identifiers.join(', ')}</p>` : '') + counts +
@@ -575,6 +585,7 @@ function renderComparison(data) {
     NO_LINK_EVIDENCE: '비교할 실거래 단지를 찾지 못했습니다.',
     NO_TRANSACTIONS_IN_SELECTION: empty || '선택 조건에 실거래가 없습니다.',
     MAPPING_CONFLICT: '단지 연결 충돌',
+    INCOMPLETE_COLLECTION: '거래 자료 수집 불완전',
     COMPARABLE: '가격 비교 가능',
     NO_COMPLETE_LIST_RUN_ON_DATE: '기준일 수집 자료 없음',
     NO_VERIFIED_ASKING: '검증된 호가 없음',

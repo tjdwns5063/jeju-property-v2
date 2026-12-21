@@ -35,7 +35,7 @@ def ready() -> dict[str, str]:
     try:
         with connection() as conn:
             state = conn.execute("SELECT max(version) AS version, to_regclass('v2.current_asking_fact') AS fact FROM migration.applied").fetchone()
-            if state["version"] != 15 or state["fact"] is None:
+            if state["version"] != 16 or state["fact"] is None:
                 raise RuntimeError("Incompatible schema")
     except Exception as exc:
         raise HTTPException(status_code=503, detail="V2 database not ready") from exc
