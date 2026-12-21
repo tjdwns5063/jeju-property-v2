@@ -120,3 +120,30 @@ th { position: sticky; top: 0; background: #f5f7f5 }
   .metrics small { grid-column: 1 / -1 }
   .metrics > div + div { border-left: 0; border-top: 1px solid var(--line) }
 }
+
+.catalog, .panel, .metrics { border-radius: 12px; box-shadow: 0 2px 8px #18372f06 }
+#catalog-toggle { background: #edf5f1; color: var(--accent); border: 0; padding: 7px 12px; font-weight: 600 }
+.check { display: flex; align-items: center; gap: 8px; cursor: pointer; margin-block: 10px }
+.check input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent) }
+#quality-stats .metrics { margin-block: 14px }
+#molit-history .day-tools { margin-top: 12px; gap: 6px }
+tbody tr:hover { background: #f1f7f4 }
+@media (min-width: 901px) {
+  header { display: flex; align-items: center; justify-content: space-between; padding-inline: max(36px, (100% - 1440px) / 2) }
+  header .wrap { width: auto; margin: 0 }
+  .mast { padding-block: 14px }
+  nav a { padding-block: 15px }
+  main { padding-block: 20px }
+  .results { max-height: clamp(190px, 100dvh - 500px, 680px) }
+}
+@media (max-width: 720px) {
+  .mast { padding-block: 10px 2px }
+  nav { gap: 18px }
+  main { padding-block: 12px 24px }
+  .report { gap: 10px }
+  .catalog, .panel { padding: 12px }
+  .check, .period button { min-height: 36px }
+  .listing { grid-template-columns: 1fr 1fr }
+  .listing > :nth-child(n+3) { grid-column: 1 / -1; text-align: left; color: var(--muted) }
+  th, td { padding: 8px 5px; font-size: 13px }
+}

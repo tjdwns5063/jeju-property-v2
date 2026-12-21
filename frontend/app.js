@@ -1,7 +1,12 @@
 const $ = id => document.getElementById(id);
 const navigation = [...document.querySelectorAll('nav a')];
+let qualityRequested = false;
 function showView() {
   const current = navigation.find(link => link.hash === location.hash) || navigation[0];
+  if (current.hash === '#quality-view' && !qualityRequested) {
+    qualityRequested = true;
+    queueMicrotask(loadQuality);
+  }
   for (const link of navigation) {
     $(link.hash.slice(1)).hidden = link !== current;
     if (link === current) link.setAttribute('aria-current', 'page');
@@ -147,7 +152,9 @@ async function loadCatalog() {
     if (official) {
       $('last-day').textContent = `마지막 정상 수집일 ${availability.latest_complete_list_day || '없음'}`;
       $('quality').textContent = `공적 단지 ${number(catalog.length)}개 · 검증 호가가 있는 단지 ${number(Object.keys(askingAvailability).length)}개`;
-    } else loadQuality();
+    } else {
+      $('quality').textContent = `교차로 단지 ${number(catalog.length)}개`;
+    }
   } catch (error) {
     $('region-message').textContent = error.message;
     $('catalog-retry').hidden = false;
@@ -178,17 +185,27 @@ function updateHousingGroup() {
   $('region').value = state.region;
   $('region').disabled = $('query').disabled = !groupItems.length;
 }
+function setCatalogOpen(open) {
+  $('catalog-body').hidden = !open;
+  $('catalog-toggle').setAttribute('aria-expanded', String(open));
+  $('catalog-toggle').textContent = open ? '접기' : '단지 변경';
+}
+$('catalog-toggle').onclick = () => setCatalogOpen($('catalog-body').hidden);
+$('available-only').onchange = renderCatalog;
 function renderCatalog() {
   const query = $('query').value.trim().toLowerCase();
-  const items = groupItems.filter(item => (!state.region || complexRegion(item) === state.region) &&
+  const matches = groupItems.filter(item => (!state.region || complexRegion(item) === state.region) &&
     (!query || [item.name, item.address, item.road_address, ...(item.aliases || [])]
       .some(value => value?.toLowerCase().includes(query))));
   const period = state.range ? '지정 기간' : state.days ? `최근 ${state.days}일` : '전체 기간';
+  $('available-only').disabled = !periodAvailability();
+  const available = matches.filter(item => hasAskingData(item));
+  const items = $('available-only').checked && periodAvailability() ? available : matches;
   const availabilityLabel = periodAvailability()
-    ? `${period} 호가 있음 ${number(items.filter(item => hasAskingData(item)).length)}개`
+    ? `${period} 호가 있음 ${number(available.length)}개`
     : state.range?.error ? '호가 확인 실패 · 날짜 지정에서 다시 적용하세요.'
     : '호가 데이터 확인 중';
-  $('region-message').textContent = `${state.region || '전체 지역'} · 단지 ${number(items.length)}개${availabilityLabel ? ` · ${availabilityLabel}` : ''}`;
+  $('region-message').textContent = `${state.region || '전체 지역'} · 단지 ${number(matches.length)}개${availabilityLabel ? ` · ${availabilityLabel}` : ''}`;
   $('results').innerHTML = items.map((item, i) => {
     const identifier = duplicateLabels.has(catalogLabel(item)) ? ` · 단지 ID ${esc(complexId(item))}` : '';
     const areaCount = official ? '' : ` · 면적형 ${item.verified_area_type_count}개`;
@@ -201,6 +218,10 @@ function renderCatalog() {
     $('results').querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
     button.setAttribute('aria-pressed', 'true');
     selectComplex(items[button.dataset.index]);
+    if (matchMedia('(max-width: 720px)').matches) {
+      setCatalogOpen(false);
+      $('catalog-toggle').focus();
+    }
   });
 }
 loadCatalog();
@@ -587,7 +608,33 @@ function renderComparison(data) {
   $('comparison').innerHTML = `<strong>${description}</strong>${sources}${tolerance}${refreshNote}<p>${freshness}</p><p>호가 표본은 광고 수이며 같은 세대의 광고가 중복될 수 있습니다.</p>`;
 
 }
-async function loadQuality() { try { const q = await api('/data-quality'); $('last-day').textContent = `마지막 정상 수집일 ${q.latest_complete_list_day || '없음'}`; $('quality').innerHTML = `<strong>전체 완료 수집일 관측 품질</strong><p>전체 관측 ${number(q.asking_observation_count)}건 중 통계 포함 ${number(q.asking_decisions.INCLUDED || 0)}건 · 완료 수집일 ${number(q.observed_days)}일</p><p>출처 미확인 ${number(q.asking_decisions.SOURCE_UNVERIFIED || 0)}건 · 면적형 미검증 ${number(q.asking_decisions.AREA_UNVERIFIED || 0)}건</p><p>확정 실거래 원천 키 ${number(q.confirmed_molit_source_keys)}개</p>`; return q; } catch (error) { $('quality').textContent = error.message; $('last-day').textContent = '마지막 정상 수집일 확인 실패'; return {}; } }
+async function loadQuality() {
+  const panel = $('quality-stats');
+  try {
+    const q = await api('/data-quality');
+    if (!official) $('last-day').textContent = `마지막 정상 수집일 ${q.latest_complete_list_day || '없음'}`;
+    const included = q.asking_decisions.INCLUDED || 0;
+    const ratio = q.asking_observation_count
+      ? (100 * included / q.asking_observation_count).toFixed(1) + '%' : '—';
+    panel.innerHTML = `<div class="metrics">
+      <div><span>정상 수집일</span><strong>${number(q.observed_days)}일</strong><small>검증 면적형 ${number(q.verified_source_area_types)}개</small></div>
+      <div><span>호가 통계 포함률</span><strong>${ratio}</strong><small>전체 ${number(q.asking_observation_count)}건 중 ${number(included)}건</small></div>
+      <div><span>실거래 · 취소 제외</span><strong>${number(q.uncancelled_current_transactions)}건</strong><small>확정 원천 키 ${number(q.confirmed_molit_source_keys)}개</small></div>
+    </div>
+    <p class="muted">호가 제외 사유 중 출처 미확인 ${number(q.asking_decisions.SOURCE_UNVERIFIED || 0)}건 · 면적형 미검증 ${number(q.asking_decisions.AREA_UNVERIFIED || 0)}건</p>
+    <details><summary>수집일별 호가 통계</summary>
+      <div class="table-wrap"><table><thead><tr><th>수집일</th><th>관측</th><th>포함</th><th>제외</th></tr></thead>
+      <tbody>${[...q.asking_days].reverse().map(d => `<tr><td>${esc(d.date)}</td><td>${number(d.observation_count)}</td><td>${number(d.included)}</td><td>${number(d.observation_count - d.included)}</td></tr>`).join('')}</tbody></table></div>
+    </details>`;
+  } catch (error) {
+    if (!official) $('last-day').textContent = '마지막 정상 수집일 확인 실패';
+    panel.textContent = error.message;
+    const retry = document.createElement('button');
+    retry.textContent = '다시 불러오기';
+    retry.onclick = loadQuality;
+    panel.append(retry);
+  }
+}
 
 const molit = {sources: [], request: 0};
 function resetMolitSelect(id, label) {
@@ -655,10 +702,21 @@ $('molit-area').onchange = async () => {
       return;
     }
     $('molit-status').textContent = `${data.start_date} ~ ${data.end_date} · 전용 ${number(data.area_m2)}㎡ ±${data.area_tolerance_m2}㎡ · ${number(data.sample_count)}건`;
-    $('molit-history').innerHTML = `<div class="table-wrap"><table>
+    const months = [...data.items].reverse();
+    const active = months.filter(item => item.sample_count > 0);
+    const latest = active[0];
+    $('molit-history').innerHTML = `<div class="day-tools">
+      <strong>최근 거래월 ${esc(latest.month)} · 중앙값 ${money(latest.median_krw)}</strong>
+      <label class="check"><input type="checkbox" id="empty-months"> 거래 없는 달 포함</label></div>
+      <div class="table-wrap"><table>
       <thead><tr><th scope="col">계약월</th><th scope="col">실거래 중앙값</th><th scope="col">매매 건수</th></tr></thead>
-      <tbody>${[...data.items].reverse().map(item => `<tr><td>${esc(item.month)}</td><td>${money(item.median_krw)}</td><td>${number(item.sample_count)}건</td></tr>`).join('')}</tbody>
-    </table></div>`;
+      <tbody id="month-rows"></tbody></table></div>`;
+    const renderMonths = () => {
+      const rows = $('empty-months').checked ? months : active;
+      $('month-rows').innerHTML = rows.map(item => `<tr><td>${esc(item.month)}</td><td>${money(item.median_krw)}</td><td>${number(item.sample_count)}건</td></tr>`).join('');
+    };
+    $('empty-months').onchange = renderMonths;
+    renderMonths();
   } catch (error) {
     if (request === molit.request) $('molit-status').textContent = error.message;
   }

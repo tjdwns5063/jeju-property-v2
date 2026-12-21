@@ -26,6 +26,27 @@ test('browser clears estimates on refresh error and distinguishes an unmapped co
           $('area').replaceChildren(new Option('84','0'));
           window.fetch=async()=>new Response('{}',{status:503});
           await loadAnalysis();
+          groupItems = [state.complex, {official_id:'456'}];
+          $('available-only').click();
+          if ($('results').children.length !== 1 || $('results').firstElementChild.disabled) return;
+          window.fetch = async () => Response.json({
+            asking_decisions:{INCLUDED:3}, asking_observation_count:4,
+            asking_days:[{date:'2026-12-20', observation_count:4, included:3}],
+            observed_days:1, verified_source_area_types:1, uncancelled_current_transactions:9,
+            confirmed_molit_source_keys:1
+          });
+          await loadQuality();
+          if (!$('quality-stats').textContent.includes('75.0%')) return;
+          molit.sources = [{region_code:'1', apt_seq:'2'}];
+          $('molit-area').replaceChildren(new Option('84','84'));
+          window.fetch = async () => Response.json({sample_count:1, items:[
+            {month:'2026-10',sample_count:1,median_krw:'100000000'},
+            {month:'2026-11',sample_count:0,median_krw:null}
+          ]});
+          await $('molit-area').onchange();
+          if ($('month-rows').rows.length !== 1 || !$('molit-history').textContent.includes('최근 거래월 2026-10')) return;
+          $('empty-months').click();
+          if ($('month-rows').rows.length !== 2) return;
           if (empty && small && $('chart').textContent.includes('503') && $('price-summary').hidden)
             document.body.setAttribute('data-regression','passed');
         })();

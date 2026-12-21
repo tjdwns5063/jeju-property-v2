@@ -18,7 +18,8 @@
   <main class="wrap">
     <section id="analysis" class="workspace" aria-label="가격 분석">
       <aside class="catalog">
-        <h2>단지 목록</h2>
+        <div class="section-head"><h2>단지 목록</h2><button id="catalog-toggle" aria-expanded="true" aria-controls="catalog-body">접기</button></div>
+        <div id="catalog-body">
         <div class="basis"><span id="catalog-basis"></span><a id="basis-kcr" href="?basis=kcr" hidden>교차로 기준으로</a><a id="basis-official" href="?" hidden>공적 기준으로</a></div>
         <div id="housing-types" role="group" aria-label="단지 유형" hidden>
           <button type="button" data-group="apartment" aria-pressed="true">아파트</button>
@@ -30,7 +31,9 @@
         <input id="query" type="search" placeholder="목록에서 검색" autocomplete="off" disabled>
         <p id="region-message" class="muted" role="status">단지 목록을 불러오는 중…</p>
         <button id="catalog-retry" type="button" hidden>다시 불러오기</button>
+        <label class="check"><input type="checkbox" id="available-only"> 조회 기간에 호가 있는 단지만</label>
         <div id="results" class="results" aria-label="단지 검색 결과"></div>
+        </div>
       </aside>
       <div class="report">
         <div id="selection" class="section-head" hidden>
@@ -88,6 +91,8 @@
       <h2>데이터 품질</h2>
       <p id="last-day" class="muted">마지막 정상 수집일 확인 중</p>
       <div class="panel"><h3>수집 현황</h3><div id="quality" role="status">품질 요약을 불러오는 중…</div>
+        <h3 class="divider">교차로 수집 및 국토교통부 실거래</h3>
+        <div id="quality-stats" role="status">통계를 불러오는 중…</div>
         <h3 class="divider">집계 기준</h3><p id="quality-policy"></p>
       </div>
     </section>
