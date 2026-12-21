@@ -81,11 +81,17 @@ def trade_area(area: Decimal, areas: list[Decimal]) -> Decimal:
     return area
 
 
+# Shared by Python and PostgreSQL so alias uniqueness uses the same locality.
+LOT_ADDRESS = r"(?:^|\s)((?:\S+[읍면]\s+)?\S+[동리])\s+([0-9]+(?:-[0-9]+)?)\s*$"
+
+
 def official_trades(conn, item: dict) -> list[dict]:
-    address = re.search(r"(\S+[동리]) (\d+(?:-\d+)?)$", item["address"] or "")
+    address = re.search(LOT_ADDRESS, item["address"] or "")
     names = [re.sub(r"[\s\W_]+", "", value.lower()) for value in [item["name"], *item["aliases"]]]
-    dong, jibun = address.groups() if address else (None, None)
+    dong, jibun = None, None
     if address:
+        dong = " ".join(address[1].split())
+        jibun = address[2]
         # With a shared address, an alias must identify only one public complex.
         names = [row["name"] for row in conn.execute("""
             SELECT DISTINCT n.name
@@ -94,10 +100,11 @@ def official_trades(conn, item: dict) -> list[dict]:
                 SELECT 1 FROM v2.official_complex c
                 CROSS JOIN LATERAL unnest(array_append(c.aliases, c.name)) AS a(value)
                 WHERE c.official_id <> %s AND left(c.official_id, 5) = %s
-                  AND c.address LIKE '%% ' || %s || ' ' || %s
+                  AND regexp_match(regexp_replace(c.address, '[[:space:]]+', ' ', 'g'), %s)
+                      = ARRAY[%s, %s]
                   AND regexp_replace(lower(a.value), '[[:space:][:punct:]]', '', 'g') = n.name
             )
-        """, (names, item["official_id"], item["official_id"][:5], dong, jibun)).fetchall()]
+        """, (names, item["official_id"], item["official_id"][:5], LOT_ADDRESS, dong, jibun)).fetchall()]
     return conn.execute(TRANSACTIONS, {
         "official_id": item["official_id"], "region": item["official_id"][:5],
         "dong": dong, "jibun": jibun, "names": names,
