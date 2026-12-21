@@ -1,0 +1,112 @@
+{
+  "run": {
+    "day": "2026-11-30",
+    "run_id": 521,
+    "finished_at": "2026-11-30 12:23:33.296415+00:00",
+    "legacy_batch_id": null
+  },
+  "region": "50110",
+  "model": {
+    "policy": "official-gap-v2",
+    "published": true,
+    "built_at": "2026-12-21 05:59:03.857022+00:00"
+  },
+  "months": [
+    {
+      "month": "202512",
+      "coverage": "COMPLETE",
+      "last_attempt_status": "COMPLETED",
+      "snapshot": "0f5e6039-5e9f-4a8c-afb7-fc3a46bb0d3d",
+      "regional_rows": 174,
+      "last_success_at": "2026-11-14 16:41:36.000540+00:00"
+    },
+    {
+      "month": "202601",
+      "coverage": "COMPLETE",
+      "last_attempt_status": "COMPLETED",
+      "snapshot": "aa5c948e-f470-48a8-8b46-65c9d2b931b9",
+      "regional_rows": 142,
+      "last_success_at": "2026-11-14 16:41:37.282741+00:00"
+    },
+    {
+      "month": "202602",
+      "coverage": "COMPLETE",
+      "last_attempt_status": "COMPLETED",
+      "snapshot": "72a9004f-b4e0-4a45-ae6c-583ab5cc0fcb",
+      "regional_rows": 166,
+      "last_success_at": "2026-11-14 16:41:38.541193+00:00"
+    },
+    {
+      "month": "202603",
+      "coverage": "COMPLETE",
+      "last_attempt_status": "COMPLETED",
+      "snapshot": "d7153909-f0a9-49be-a6d2-444593944746",
+      "regional_rows": 167,
+      "last_success_at": "2026-11-14 16:41:39.803277+00:00"
+    },
+    {
+      "month": "202604",
+      "coverage": "COMPLETE",
+      "last_attempt_status": "COMPLETED",
+      "snapshot": "c316c042-995c-47a0-a27d-fa3fd9797cfc",
+      "regional_rows": 148,
+      "last_success_at": "2026-11-14 16:41:41.098418+00:00"
+    },
+    {
+      "month": "202605",
+      "coverage": "COMPLETE",
+      "last_attempt_status": "COMPLETED",
+      "snapshot": "305dea78-fba0-4c8f-a36d-70faf0763456",
+      "regional_rows": 106,
+      "last_success_at": "2026-11-14 16:41:42.338433+00:00"
+    },
+    {
+      "month": "202606",
+      "coverage": "COMPLETE",
+      "last_attempt_status": "COMPLETED",
+      "snapshot": "f41dc2ce-a887-4083-b900-3564439f2a06",
+      "regional_rows": 125,
+      "last_success_at": "2026-11-26 19:00:01.369347+00:00"
+    },
+    {
+      "month": "202607",
+      "coverage": "COMPLETE",
+      "last_attempt_status": "COMPLETED",
+      "snapshot": "99220a85-bef7-4148-ae9b-7dd5252233e8",
+      "regional_rows": 117,
+      "last_success_at": "2026-12-20 19:00:54.539248+00:00"
+    },
+    {
+      "month": "202608",
+      "coverage": "COMPLETE",
+      "last_attempt_status": "COMPLETED",
+      "snapshot": "3aad1263-bcb9-4f28-b3a0-899b8703c7dd",
+      "regional_rows": 106,
+      "last_success_at": "2026-12-20 19:00:54.969777+00:00"
+    },
+    {
+      "month": "202609",
+      "coverage": "COMPLETE",
+      "last_attempt_status": "COMPLETED",
+      "snapshot": "76240e89-1c89-4bc4-8507-6f94ed100173",
+      "regional_rows": 86,
+      "last_success_at": "2026-12-20 19:00:55.376012+00:00"
+    },
+    {
+      "month": "202610",
+      "coverage": "COMPLETE",
+      "last_attempt_status": "COMPLETED",
+      "snapshot": "3c7b3192-fa93-42fd-b457-b891b5bf0f01",
+      "regional_rows": 131,
+      "last_success_at": "2026-12-20 19:00:55.839458+00:00"
+    },
+    {
+      "month": "202611",
+      "coverage": "COMPLETE",
+      "last_attempt_status": "COMPLETED",
+      "snapshot": "2d5c9d6e-0549-44cf-b20d-717438077215",
+      "regional_rows": 126,
+      "last_success_at": "2026-12-20 19:00:56.300227+00:00"
+    }
+  ]
+}
