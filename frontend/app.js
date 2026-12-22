@@ -549,10 +549,15 @@ async function showDay(day) {
       const direction = $('listing-sort').value === 'desc' ? -1 : 1;
       const sorted = [...data.items].sort((a, b) => direction * (a.price_amount_krw - b.price_amount_krw));
       $('listing-results').innerHTML = sorted.map(item => `
-        <div class="listing"><span>매물번호 ${esc(item.source_offer_id)}</span>
+        <div class="listing"><span>매물번호 ${esc(item.source_offer_id)}
+          ${day.source === 'V1_ARCHIVE' ? '' : `<button class="ad-toggle" data-offer="${esc(item.source_offer_id)}" aria-expanded="false">광고 이력</button>`}</span>
           <strong>${money(item.price_amount_krw)}</strong><span>전용 ${number(item.exclusive_area_m2)}㎡${item.area_basis === 'DETAIL_EXCLUSIVE' ? ' · 상세 확인' : item.area_basis === 'KCR_AREA_TYPE' ? ' · 단지 면적형' : ''}</span>
           ${item.mapping_note ? '<span>' + esc(item.mapping_note) + '</span>' : ''}</div>
       `).join('') || '통계에 포함된 매물이 없습니다.';
+    };
+    $('listing-results').onclick = event => {
+      const button = event.target.closest('.ad-toggle');
+      if (button) showHistory(button, day.date);
     };
     $('listing-sort').onchange = renderListings;
     renderListings();
@@ -732,3 +737,50 @@ $('molit-area').onchange = async () => {
     if (request === molit.request) $('molit-status').textContent = error.message;
   }
 };
+
+const adLabels = {NEW:'신규', REAPPEARED:'재관측', UNSEEN:'미관측', PRICE_UP:'인상', PRICE_DOWN:'인하', UNCHANGED:'유지'};
+
+function historyChart(rows) {
+  const prices = rows.map(row => row.price_krw).filter(Boolean);
+  if (!prices.length) return '';
+  const min = Math.min(...prices), max = Math.max(...prices);
+  const start = Date.parse(rows[0].day), span = Date.parse(rows.at(-1).day) - start || 1;
+  const dots = rows.map(row => {
+    if (!row.price_krw) return '';
+    const x = 10 + 300 * (Date.parse(row.day) - start) / span;
+    const y = max === min ? 42 : 74 - 64 * (row.price_krw - min) / (max - min);
+    return `<circle cx="${x}" cy="${y}" r="3" fill="currentColor"><title>${esc(row.day)} · ${money(row.price_krw)}</title></circle>`;
+  });
+  return `<div class="ad-chart"><small>${money(max)}</small>
+    <svg viewBox="0 0 320 84" role="img" aria-label="날짜별 관측 호가">${dots.join('')}</svg>
+    <small>${money(min)}</small><div>${esc(rows[0].day)} ~ ${esc(rows.at(-1).day)}</div></div>`;
+}
+
+async function showHistory(button, day) {
+  const listing = button.closest('.listing');
+  const existing = listing.querySelector('.ad-history');
+  button.setAttribute('aria-expanded', String(!existing));
+  if (existing) return existing.remove();
+  const panel = document.createElement('section');
+  panel.className = 'ad-history';
+  panel.textContent = '관측 이력을 불러오는 중…';
+  listing.append(panel);
+  try {
+    const data = await api(`/ads/${encodeURIComponent(button.dataset.offer)}/history?as_of=${day}`);
+    const rows = data.timeline, current = rows.at(-1);
+    const delta = current.cumulative_krw;
+    const change = delta == null ? '비교 불가' :
+      `누적 ${delta < 0 ? '인하' : delta > 0 ? '인상' : '유지'} ${money(Math.abs(delta))} (${Math.abs(Number(current.cumulative_pct)).toFixed(2)}%)`;
+    const held = rows.some(row => row.conflicts?.length);
+    panel.innerHTML = `<strong>최초 관측 ${esc(data.first_day)} · 마지막 관측 ${esc(data.last_day)}</strong>
+      <p>최초 관측일은 실제 등록일과 다를 수 있습니다. 미관측은 거래 완료를 뜻하지 않습니다.</p>
+      ${held ? '<p>광고 정보 충돌로 구간을 분리했습니다. 변동은 최근 구간 기준입니다.</p>' : ''}
+      <p>첫 비교 가능 가격 ${money(current.first_krw)} · 현재 ${money(current.price_krw)} · ${change}</p>
+      ${historyChart(rows)}
+      <ol>${[...rows].reverse().map(row => `<li>${esc(row.day)} · ${row.conflicts?.length ? '연결 보류 · ' : ''}
+        ${row.events.map(key => adLabels[key]).join(' · ') || '관측'} · ${money(row.price_krw)}
+        ${row.missed && row.events.includes('REAPPEARED') ? `(${row.missed}회 공백)` : ''}</li>`).join('')}</ol>`;
+  } catch (error) {
+    panel.textContent = error.status === 404 ? '해당 날짜까지 확인된 정상 관측이 없습니다.' : error.message;
+  }
+}

@@ -146,3 +146,6 @@ app.include_router(v2_unlinked_router)
 # KCR detailed HTML visual comparison (read-only)
 from .api.v2_kcr_html_audit import router as kcr_html_audit_router
 app.include_router(kcr_html_audit_router)
+
+from .api.ad_history import router as ad_history_router
+app.include_router(ad_history_router)

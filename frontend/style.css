@@ -147,3 +147,8 @@ tbody tr:hover { background: #f1f7f4 }
   .listing > :nth-child(n+3) { grid-column: 1 / -1; text-align: left; color: var(--muted) }
   th, td { padding: 8px 5px; font-size: 13px }
 }
+.ad-toggle { display: block; padding: 4px 9px; margin-top: 5px; font-size: 13px }
+.listing > .ad-history:last-child { grid-column: 1 / -1; text-align: left; min-width: 0; color: inherit; line-height: 1.6 }
+.ad-history ol { padding: 0; list-style: none; font-variant-numeric: tabular-nums }
+.ad-chart { max-width: 520px; color: var(--muted) }
+.ad-chart svg { display: block; width: 100%; color: #08796e; border-block: 1px solid var(--line) }
